@@ -63,11 +63,14 @@ export function spawnAgent(db: DB, opts: { script: string; args: string[]; env: 
   const resultFile = join(opts.dir, "result.json");
   rmSync(resultFile, { force: true });
   const postmanKey = getSecretSetting(db, "postman_api_key");
+  // The Claude API key saved in settings: the run is billed to its Claude Platform account.
+  const claudeKey = getSecretSetting(db, "anthropic_api_key");
   const child = spawn("npx", ["tsx", opts.script, "--env", opts.env.name, ...opts.args], {
     cwd: agentDir(),
     env: {
       ...process.env,
       ...(postmanKey && { POSTMAN_API_KEY: postmanKey }),
+      ...(claudeKey && { ANTHROPIC_API_KEY: claudeKey }),
       QA_EVENTS: "1",
       QA_CONFIG: configFile,
       QA_RESULT_FILE: resultFile,

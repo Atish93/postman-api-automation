@@ -9,7 +9,7 @@ import { duration, money } from "./format.ts";
 import { Markdown } from "./markdown.tsx";
 import { Button, Drawer, FilterPills, Icon, Segmented, Spinner } from "./ui.tsx";
 
-type AiResult = { collections: AiCollectionResult[]; report: string; issues?: IssueSummary[]; contract?: { plan: any; review_rounds: number } };
+type AiResult = { collections: AiCollectionResult[]; report: string; issues?: IssueSummary[]; contract?: { plan: any; review_rounds: number }; billing?: { api_key_source: string | null } };
 export const aiResultOf = (r: Run): AiResult | null => (r.result && "collections" in r.result ? (r.result as AiResult) : null);
 
 // ---- Failure categories ----
@@ -98,9 +98,16 @@ export function StatTiles({ run, issues }: { run: Run; issues: IssueSummary[] })
       {tile("Failed checks", <span className={failed ? "text-bad-ink" : ""}>{failed}</span>, breakdown && <div className="mt-0.5 text-xs text-ink-2">{breakdown}</div>)}
       {tile(cases ? "Requests · Test cases" : "Requests", <>{run.requests ?? "–"}{cases ? <span className="text-base font-normal text-ink-2"> · {cases}</span> : null}</>)}
       {tile("Duration", run.duration_ms != null ? duration(run.duration_ms) : "–")}
-      {run.kind === "ai" && tile("AI cost", run.cost_usd != null ? money(run.cost_usd) : "–")}
+      {run.kind === "ai" && tile("AI cost", run.cost_usd != null ? money(run.cost_usd) : "–", <div className="mt-0.5 text-xs text-ink-2">{billingNote(aiResultOf(run)?.billing?.api_key_source)}</div>)}
     </section>
   );
+}
+
+// Who paid for the AI, from the credential the agent SDK reported. The amount itself is the SDK's estimate.
+function billingNote(source: string | null | undefined) {
+  if (source === "ANTHROPIC_API_KEY" || source === "/login managed key" || source === "apiKeyHelper") return "Estimate · billed to a Claude Platform API key";
+  if (source === "none") return "Estimate · Claude subscription login, not billed to the Claude Platform";
+  return "Estimate at API prices";
 }
 
 // ---- 3a. Agent report: one row per failure, with a way into its debug page ----

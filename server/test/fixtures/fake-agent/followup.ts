@@ -50,6 +50,8 @@ if (process.env.FAKE_FOLLOWUP_NO_BUNDLE && job.kind === "debug") {
   c.diagnoses = c.issues[0].diagnoses;
   c.issues = [];
 }
-if (process.env.QA_RESULT_FILE) writeFileSync(process.env.QA_RESULT_FILE, JSON.stringify({ kind: job.kind, exit_code: code, ...result }));
+// Like the SDK: which credential paid (here also the key's last 4 characters, so the tests can tell which key).
+const billing = { api_key_source: process.env.ANTHROPIC_API_KEY ? "ANTHROPIC_API_KEY" : "none", key_end: process.env.ANTHROPIC_API_KEY?.slice(-4) ?? null };
+if (process.env.QA_RESULT_FILE) writeFileSync(process.env.QA_RESULT_FILE, JSON.stringify({ kind: job.kind, exit_code: code, billing, ...result }));
 emit("followup_finished", { kind: job.kind, request: name, exit_code: code });
 process.exit(code);

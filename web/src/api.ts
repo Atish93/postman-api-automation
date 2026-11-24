@@ -6,6 +6,8 @@ export type RunStatus =
 
 export type Settings = {
   postman: { connected: boolean; key_hint: string | null; user?: string | null };
+  // Who pays for AI runs: a key saved here, the server's ANTHROPIC_API_KEY, or the Claude Code login on the server.
+  claude?: { source: "saved" | "environment" | "login"; key_hint: string | null };
   secrets?: { key_source: "file" | "env" | "memory"; key_file: string | null };
   runs?: { max_parallel: number; running: number; queued: number } | null;
 };
@@ -156,6 +158,7 @@ export type Run = {
     | { environment: { label: string; base_url: string }; executions: Execution[]; issues?: IssueSummary[] }
     | { environment: { label: string; base_url: string }; collections: AiCollectionResult[]; report: string; cost_usd: number; server_issue: string | null;
         issues?: IssueSummary[];
+        billing?: { api_key_source: string | null };
         contract?: { name: string; plan: ContractPlan | null; review_rounds: number; collection: any } }
     | null;
 };
@@ -233,6 +236,7 @@ export const api = {
 
   settings: () => request<Settings>("GET", "/settings"),
   savePostmanKey: (api_key: string | null) => request<Settings>("PUT", "/settings/postman", { api_key }),
+  saveClaudeKey: (api_key: string | null) => request<{ claude: NonNullable<Settings["claude"]> }>("PUT", "/settings/claude", { api_key }),
   workspaces: () => request<Workspace[]>("GET", "/postman/workspaces"),
   workspaceCollections: (id: string) => request<PostmanCollection[]>("GET", `/postman/workspaces/${encodeURIComponent(id)}/collections`),
 

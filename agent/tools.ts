@@ -926,6 +926,9 @@ const agentNames = new Map<string, string>();
 let totalCost = 0;
 let lastReport = "";
 export const costSoFar = () => totalCost;
+// Which credential paid for this run, as the SDK reports it at the start: "ANTHROPIC_API_KEY" (a Claude Platform
+// API key, billed per token) or "none" (a claude.ai login: counted against that subscription, not billed per token).
+let apiKeySource: string | null = null;
 
 // "TC24 Upload image" or "KNOWN BUG - TC24 Upload image" -> "TC24"
 const caseIdOf = (name: string) => name.replace(KNOWN_BUG_PREFIX, "").match(/^(TC\d{2,3})\b/)?.[1] ?? null;
@@ -1006,11 +1009,17 @@ export function runResults() {
         collection: state.collection,
       },
     }),
-    cost_usd: Number(totalCost.toFixed(4)),
+    cost_usd: Number(totalCost.toFixed(4)), // the SDK's estimate at API prices; see billing for who paid
+    billing: { api_key_source: apiKeySource },
     report: lastReport,
   };
 }
 export function printMessage(msg: SDKMessage, mainName = "agent") {
+  if (msg.type === "system" && msg.subtype === "init" && !apiKeySource) {
+    apiKeySource = msg.apiKeySource;
+    console.log(`[billing] credential: ${apiKeySource}`);
+    emit("billing", { api_key_source: apiKeySource });
+  }
   const who = (id: string | null | undefined) => (id ? agentNames.get(id) ?? "subagent" : mainName);
   if (msg.type === "assistant") {
     for (const block of msg.message.content) {

@@ -250,3 +250,23 @@ test("actions need a finished run, a real failure, and evidence for a known bug"
   assert.equal((await call("POST", `/api/runs/${aiRun}/issue/resend`, { request: "nope" })).status, 404);
   assert.equal((await call("POST", `/api/runs/${aiRun}/issue/known-bug`, { request: WRONG, evidence: "" })).status, 400);
 });
+
+test("a Claude API key saved in settings pays for AI runs, and is never shown again", async () => {
+  assert.equal((await call("PUT", "/api/settings/claude", { api_key: "not-a-key" })).status, 400);
+  const key = "sk-ant-api03-testkeytestkeytestkey-WXYZ";
+  const saved = await call("PUT", "/api/settings/claude", { api_key: key });
+  assert.equal(saved.status, 200);
+  assert.deepEqual(saved.body.claude, { source: "saved", key_hint: "…WXYZ" });
+  const settings = await call("GET", "/api/settings");
+  assert.equal(settings.body.claude.source, "saved");
+  assert.ok(!JSON.stringify(settings.body).includes(key));
+  assert.notEqual(db.prepare("SELECT value FROM settings WHERE key = 'anthropic_api_key'").get().value, key, "stored encrypted");
+
+  const r = await call("POST", `/api/runs/${aiRun}/issue/fix`, { request: WRONG, fix: 1 });
+  const child = await waitForRun(app, r.body.run_id);
+  assert.deepEqual(child.result.billing, { api_key_source: "ANTHROPIC_API_KEY", key_end: "WXYZ" }, "the agent got the saved key");
+
+  const removed = await call("PUT", "/api/settings/claude", { api_key: null });
+  assert.equal(removed.body.claude.key_hint, null);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE action LIKE 'settings.claude_key_%'").get().n, 2);
+});
