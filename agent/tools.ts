@@ -941,16 +941,24 @@ function executionsSummary() {
 // One debug bundle per request that failed at any point in this run: what was sent and received,
 // its scripts, the debugger's probes, its diagnoses (with likely causes and fixes) and the healer's changes.
 function debugIssues() {
-  const failingNow = new Set((state.lastRun?.failures ?? []).map((f) => f.request));
-  return [...state.firstFailure].map(([request, first]) => {
+  const failures = state.lastRun?.failures ?? [];
+  const failingNow = new Set(failures.map((f) => f.request));
+  // Every request that failed in this run, plus any the debugger diagnosed (a follow-up on a run recorded before
+  // request details were kept has no result for it, but its findings still belong to it). Diagnoses are only
+  // recorded for failures; probes aren't enough, since the debugger may probe a passing request for context.
+  const requests = new Set([...state.firstFailure.keys(), ...state.diagnoses.map((d) => d.request)]);
+  return [...requests].map((request) => {
     const still = failingNow.has(request);
-    const exchange = still ? state.details.get(request) ?? first : first;
+    const first = state.firstFailure.get(request);
+    const exchange = (still ? state.details.get(request) ?? first : first) ?? null;
     const item = findRequest(request);
     const base = request.replace(KNOWN_BUG_PREFIX, "");
     return {
-      request, case_id: caseIdOf(request), state: still ? "failing" : "passing_now",
-      exchange: { ...exchange, body: redact(exchange.body) },
-      failed_assertions: exchange.assertions.filter((a) => a.error).map((a) => ({ assertion: a.name, error: a.error })),
+      request, case_id: caseIdOf(request), state: still || !exchange ? "failing" : "passing_now",
+      exchange: exchange ? { ...exchange, body: redact(exchange.body) } : null,
+      failed_assertions: exchange
+        ? exchange.assertions.filter((a) => a.error).map((a) => ({ assertion: a.name, error: a.error }))
+        : failures.filter((f) => f.request === request).map((f) => ({ assertion: f.assertion, error: f.error })),
       test_script: item ? scriptOf(item, "test") : "",
       prerequest_script: item ? scriptOf(item, "prerequest") : "",
       probes: state.probes.filter((p) => p.for_request === request),

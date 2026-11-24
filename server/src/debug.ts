@@ -60,16 +60,18 @@ export function collectionsOf(result: any): any[] {
 }
 
 // A collection's issues as stored by the agent, or rebuilt from failures and diagnoses for older runs.
+// Every failure is listed, even one the agent kept no bundle for.
 function storedIssues(c: any): any[] {
-  if (Array.isArray(c.issues)) return c.issues;
+  const stored: any[] = Array.isArray(c.issues) ? c.issues : [];
+  const has = new Set(stored.map((i) => i.request));
   const byRequest = new Map<string, any[]>();
-  for (const f of c.failures ?? []) byRequest.set(f.request, [...(byRequest.get(f.request) ?? []), f]);
-  return [...byRequest].map(([request, failures]) => ({
+  for (const f of c.failures ?? []) if (!has.has(f.request)) byRequest.set(f.request, [...(byRequest.get(f.request) ?? []), f]);
+  return [...stored, ...[...byRequest].map(([request, failures]) => ({
     request, case_id: caseIdOf(request), state: "failing", exchange: null,
     failed_assertions: failures.map((f) => ({ assertion: f.assertion, error: f.error })),
     test_script: "", prerequest_script: "", probes: [],
     diagnoses: (c.diagnoses ?? []).filter((d: any) => d.request === request), changes: [],
-  }));
+  }))];
 }
 
 // What the debugger found when asked again, per failure: newer probes are added, newer diagnoses replace older ones.

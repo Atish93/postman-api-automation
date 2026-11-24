@@ -5,6 +5,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { fakeApi, fakePostman, fixtureCollection, testApp, waitForRun, POSTMAN_KEY } from "./helpers.ts";
+import { settleMarkedRuns } from "../src/runs/followup.ts";
 
 process.env.QA_AGENT_DIR = fileURLToPath(new URL("./fixtures/fake-agent/", import.meta.url));
 
@@ -194,6 +195,52 @@ test("a contract run whose only failure is marked becomes publishable", async ()
   const stored = JSON.parse(db.prepare("SELECT result_json FROM runs WHERE id = ?").get(run).result_json);
   assert.ok(stored.contract.collection.item.some((i: any) => i.name === `KNOWN BUG - ${WRONG}`), "the collection that will be published is renamed");
   assert.equal((await call("POST", `/api/runs/${run}/issue/known-bug`, { request: WRONG, evidence: "again please" })).status, 409);
+});
+
+test("a run the circuit breaker stopped: once every failure is a known bug, it can be added to Postman", async () => {
+  const result = aiResult(api.url) as any;
+  const other = "TC03 Also failing";
+  result.collections[0].failures.push({ request: other, assertion: "Status is 200", error: "expected 500 to equal 200" });
+  result.collections[0].collection.item.push({ name: other, request: { method: "GET", url: "{{baseUrl}}/items" } });
+  result.contract = { name: "c", plan: { collection_name: "c", cases: [] }, review_rounds: 1, collection: structuredClone(result.collections[0].collection) };
+  const run = Number(db.prepare("INSERT INTO runs (collection_name, environment_id, environment_label, kind, ai_mode, status, message, result_json, created_at) VALUES ('Contract: c', ?, 'Test', 'ai', 'contract', 'circuit_breaker', 'Circuit breaker tripped: too many requests failing at once.', ?, ?)")
+    .run(envId, JSON.stringify(result), "2026-11-24T10:00:00Z").lastInsertRowid);
+  let m = await call("POST", `/api/runs/${run}/issue/known-bug`, { request: WRONG, evidence: "The API answers 200; the contract says 201." });
+  assert.equal(m.body.status, "circuit_breaker", "one failure is still unexplained");
+  m = await call("POST", `/api/runs/${run}/issue/known-bug`, { request: other, evidence: "It crashes with 500 on valid input." });
+  assert.equal(m.body.status, "passed_with_known_bugs");
+  const row = db.prepare("SELECT status, message FROM runs WHERE id = ?").get(run);
+  assert.match(row.message, /every failure has since been marked/);
+  assert.equal((await call("GET", `/api/runs/${run}`)).body.status, "passed_with_known_bugs");
+});
+
+test("runs marked before that rule are settled when the server starts", async () => {
+  const result = aiResult(api.url) as any;
+  result.collections[0].failures[0].request = `KNOWN BUG - ${WRONG}`;
+  const run = Number(db.prepare("INSERT INTO runs (collection_name, environment_id, environment_label, kind, ai_mode, status, result_json, created_at) VALUES ('Contract: c', ?, 'Test', 'ai', 'contract', 'circuit_breaker', ?, ?)")
+    .run(envId, JSON.stringify(result), "2026-11-24T10:00:00Z").lastInsertRowid);
+  const untouched = Number(db.prepare("INSERT INTO runs (collection_name, environment_id, environment_label, kind, ai_mode, status, result_json, created_at) VALUES ('Contract: c', ?, 'Test', 'ai', 'contract', 'circuit_breaker', ?, ?)")
+    .run(envId, JSON.stringify(result), "2026-11-24T10:00:00Z").lastInsertRowid);
+  db.prepare("INSERT INTO issue_actions (run_id, request, kind, status, created_at) VALUES (?, ?, 'known_bug', 'done', ?)").run(run, `KNOWN BUG - ${WRONG}`, "2026-11-24T10:00:00Z");
+  settleMarkedRuns(db);
+  assert.equal(db.prepare("SELECT status FROM runs WHERE id = ?").get(run).status, "passed_with_known_bugs");
+  assert.equal(db.prepare("SELECT status FROM runs WHERE id = ?").get(untouched).status, "circuit_breaker", "only runs a person marked");
+});
+
+test("the debugger's findings count even when the run had no debug bundle for the failure", async () => {
+  const result = aiResult(api.url) as any;
+  delete result.collections[0].issues; // a run from before debug bundles
+  const run = Number(db.prepare("INSERT INTO runs (collection_name, environment_id, environment_label, kind, ai_mode, status, result_json, created_at) VALUES ('x', ?, 'Test', 'ai', 'regression', 'failed', ?, ?)")
+    .run(envId, JSON.stringify(result), "2026-11-24T10:00:00Z").lastInsertRowid);
+  process.env.FAKE_FOLLOWUP_NO_BUNDLE = "1";
+  try {
+    await call("POST", `/api/runs/${run}/issue/debug`, { request: WRONG });
+    const d = (await until(() => issue(run, WRONG), (x) => x.body.actions[0].status !== "running")).body;
+    assert.equal(d.actions[0].status, "done", JSON.stringify(d.actions[0]));
+    assert.equal(d.issue.category, "api_bug");
+  } finally {
+    delete process.env.FAKE_FOLLOWUP_NO_BUNDLE;
+  }
 });
 
 test("actions need a finished run, a real failure, and evidence for a known bug", async () => {

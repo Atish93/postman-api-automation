@@ -103,6 +103,12 @@ check("after the re-run the changes are kept and nothing fails", after.failed_as
 check("the follow-up's bundle shows the request now passes", after.issues.find((i: any) => i.request === "TC02 Upload empty")?.state === "passing_now");
 check("…and it could be saved back (nothing unexplained left)", t.canShip() === null, String(t.canShip()));
 
+console.log("-- Follow-up on a run recorded before request details were kept --");
+t.seedFollowup({ collection: c.collection, request: "TC02 Upload empty", exchange: null, failures: [{ request: "TC02 Upload empty", assertion: "Status is 400", error: "expected 500 to equal 400" }] });
+await call(t.recordDiagnosis, { request: "TC02 Upload empty", assertion: "Status is 400", category: "api_bug", confidence: "high", evidence: "probe: 500" });
+const old = t.runResults().collections[0].issues.find((i: any) => i.request === "TC02 Upload empty");
+check("its findings still get a bundle (no exchange, the failure from the run)", !!old && old.exchange === null && old.diagnoses[0]?.category === "api_bug" && old.failed_assertions[0]?.assertion === "Status is 400", JSON.stringify(old));
+
 server.close();
 console.log(failed ? `\n${failed} check(s) failed` : "\nAll checks passed");
 process.exit(failed ? 1 : 0);

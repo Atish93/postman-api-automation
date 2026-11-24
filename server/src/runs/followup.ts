@@ -107,8 +107,13 @@ export function startDebug(db: DB, runs: RunManager, runId: number, ref: Ref, no
   void agent.done.then(({ code, result: r }) => {
     const found = r?.collections?.[0]?.issues?.find((i: any) => baseName(i.request) === baseName(d.issue.request));
     const report = r?.report ?? null;
-    if (code === 0 && found) {
-      settle(db, id, "done", { issue: found, report }, null, r?.cost_usd ?? null);
+    if (code === 0) {
+      // Older runs have no debug bundle for the failure: what the debugger recorded is still in the result.
+      const issue = found ?? {
+        request: d.issue.request, probes: [],
+        diagnoses: (r?.collections?.[0]?.diagnoses ?? []).filter((x: any) => baseName(x.request) === baseName(d.issue.request)),
+      };
+      settle(db, id, "done", { issue, report }, null, r?.cost_usd ?? null);
     } else {
       settle(db, id, "failed", { report }, code === 2 ? r?.server_issue ?? "The server had problems, so the debugger stopped." : `The debugger stopped early (exit code ${code}).`, r?.cost_usd ?? null);
     }
@@ -192,17 +197,37 @@ export async function markKnownBug(db: DB, runId: number, ref: Ref, evidence: st
     c.known_bugs = [...new Set([...(c.known_bugs ?? []), renamed])];
   }
   for (const x of result.executions ?? []) x.request = rename(x.request); // plain runs
-  let status = run.status;
-  // A finished run whose only failures are known bugs now counts as passed with known bugs (a contract run can then
-  // be added to Postman). A run that stopped early (circuit breaker, server issue) stays as it was.
-  if (["failed", "passed_with_known_bugs"].includes(run.status)) {
-    const failing = collectionsOf(result).flatMap((c) => (c.failures ?? []).map((f: any) => f.request));
-    status = statusFromFailures([...new Set(failing)] as string[]);
-  }
-  db.prepare("UPDATE runs SET result_json = ?, status = ? WHERE id = ?").run(JSON.stringify(result), status, run.id);
+  const { status, message } = statusAfterMarking(run, result);
+  db.prepare("UPDATE runs SET result_json = ?, status = ?, message = ? WHERE id = ?").run(JSON.stringify(result), status, message, run.id);
   const id = record(db, run.id, { ...ref, request: renamed }, "known_bug", "done", { evidence }, { renamed, where, status_before: run.status, status_after: status });
   audit(db, { actor: "admin", ip, action: "run.known_bug", summary: `Marked "${baseName(old)}" as a known bug (run #${run.id}, ${where})`, details: { run_id: run.id, request: renamed } });
   return { id, request: renamed, where, status };
+}
+
+// A run whose only failures are known bugs counts as passed with known bugs, so a contract run can be added to
+// Postman. That includes a run the circuit breaker stopped: the whole collection had run before it tripped, so
+// once a person has marked every failure, nothing is left unexplained. A run that stopped for server problems,
+// an error or a cancel didn't finish its collection, so it stays as it was.
+const SETTLES = ["failed", "passed_with_known_bugs", "circuit_breaker"];
+function statusAfterMarking(run: any, result: any): { status: string; message: string | null } {
+  if (!SETTLES.includes(run.status)) return { status: run.status, message: run.message ?? null };
+  const failing = [...new Set(collectionsOf(result).flatMap((c) => (c.failures ?? []).map((f: any) => f.request)))] as string[];
+  const status = statusFromFailures(failing);
+  if (run.status === "circuit_breaker" && status !== "passed_with_known_bugs") return { status: run.status, message: run.message ?? null };
+  return {
+    status,
+    message: run.status === "circuit_breaker" ? "The circuit breaker stopped the agents early; every failure has since been marked as a known bug." : run.message ?? null,
+  };
+}
+
+// On start: runs marked before the rule above covered the circuit breaker (they kept "circuit_breaker").
+export function settleMarkedRuns(db: DB) {
+  const rows = db.prepare(`SELECT * FROM runs WHERE status = 'circuit_breaker' AND result_json IS NOT NULL
+    AND id IN (SELECT run_id FROM issue_actions WHERE kind = 'known_bug' AND status = 'done')`).all() as any[];
+  for (const run of rows) {
+    const { status, message } = statusAfterMarking(run, JSON.parse(run.result_json));
+    if (status !== run.status) db.prepare("UPDATE runs SET status = ?, message = ? WHERE id = ?").run(status, message, run.id);
+  }
 }
 
 // ---- Apply a fix and re-run: a new run, queued like any other ----
