@@ -135,6 +135,8 @@ export type ContractDetail = ContractSummary & {
   text_preview: string | null; text_length: number | null;
   runs: { id: number; status: RunStatus; environment_label: string; cost_usd: number | null; created_at: string; finished_at: string | null }[];
   published: Publication[];
+  // Endpoints that already have tests: from a run added to Postman (published) or ready to be.
+  coverage: Record<string, { run_id: number; published: boolean }>;
 };
 export type PostmanSpec = { id: string; name: string; type: string | null; updated_at: string | null };
 export type PublishTarget = { kind: "new"; name: string } | { kind: "folder"; collection_uid: string; folder_name: string; replace: boolean };

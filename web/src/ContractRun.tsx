@@ -180,6 +180,27 @@ export function PublishStatus({ run }: { run: Run }) {
   );
 }
 
+// On the contract's page: a run whose tests can go to Postman and haven't yet, with the same dialog as the run page.
+export function ReadyToPublish({ runId }: { runId: number }) {
+  const q = useQuery({ queryKey: ["runs", runId], queryFn: () => api.run(runId) });
+  const [publishing, setPublishing] = useState(false);
+  const run = q.data;
+  const result = run?.result && "collections" in run.result ? run.result : null;
+  const c = result?.contract;
+  if (!run || !c?.collection?.item?.length) return q.isPending ? <div className="flex justify-center py-3 text-muted"><Spinner /></div> : null;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm">
+      <div className="min-w-0">
+        <div className="font-medium">Run #{run.id} is ready <span className="font-normal text-ink-2">· {run.environment.label}</span></div>
+        <div className="text-xs text-ink-2">{countRequests(c.collection.item)} tests{run.status === "passed_with_known_bugs" ? "; its only failures are known bugs" : ", every check passed"}. <Link to={`/runs/${run.id}`} className="text-accent hover:underline">See the run</Link></div>
+      </div>
+      <Button variant="primary" icon="upload" onClick={() => setPublishing(true)}>Add to Postman</Button>
+      {publishing && <PublishDialog run={run} defaultName={c.plan?.collection_name ?? `${c.name} Contract Tests`} contractName={c.name} requests={countRequests(c.collection.item)}
+        testBaseUrl={(result as any)?.environment?.base_url ?? ""} onClose={() => setPublishing(false)} />}
+    </div>
+  );
+}
+
 const countRequests = (items: any[] = []): number => items.reduce((n, i) => n + (Array.isArray(i.item) ? countRequests(i.item) : 1), 0);
 
 // The second approval: which workspace, and a new collection or a folder in an existing one.

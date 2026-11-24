@@ -177,3 +177,17 @@ test("contract gaps: endpoints found in plain sentences, and marking one as inte
   assert.equal(g.body.gaps.find((x: any) => x.key === status.key).intended, false);
   assert.equal((await call("PUT", `/api/contracts/${contractId}/gaps/not-a-key`, { intended: true })).status, 400);
 });
+
+test("the contract says which endpoints already have tests: from passed or published runs only", async () => {
+  let c = (await call("GET", `/api/contracts/${contractId}`)).body;
+  assert.deepEqual(c.coverage, {}, "failed runs don't count");
+  const plan = { collection_name: "x", cases: [{ id: "TC01", endpoint: "get /pet/{petId}", type: "positive", title: "t", expected: "200" }, { id: "TC02", endpoint: "POST /pet/{petId}/uploadImage", type: "negative", title: "t", expected: "400" }] };
+  const passed = insertRun("passed_with_known_bugs", { collections: [], contract: { name: "c", plan, collection: { item: [{}] } } }, "2026-11-24T09:00:00Z");
+  c = (await call("GET", `/api/contracts/${contractId}`)).body;
+  assert.deepEqual(c.coverage["GET /pet/{petId}"], { run_id: passed, published: false });
+  assert.ok(c.coverage["POST /pet/{petId}/uploadImage"]);
+  assert.equal(c.coverage["GET /pet/findByStatus"], undefined);
+  db.prepare("INSERT INTO contract_publications (contract_id, run_id, workspace_id, collection_uid, collection_name, requests, published_at) VALUES (?, ?, 'ws1', '1-x', 'x', 2, ?)").run(contractId, passed, "2026-11-24T09:05:00Z");
+  c = (await call("GET", `/api/contracts/${contractId}`)).body;
+  assert.equal(c.coverage["GET /pet/{petId}"].published, true);
+});

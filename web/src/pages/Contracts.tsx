@@ -7,7 +7,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { api, type ContractCheck, type ContractDetail, type ContractGap, type Endpoint, type Environment } from "../api.ts";
 import { EndpointChips } from "../RunParts.tsx";
 import { dateTime, money, relativeTime } from "../format.ts";
-import { GroupCheckbox } from "../ContractRun.tsx";
+import { GroupCheckbox, ReadyToPublish } from "../ContractRun.tsx";
 import { Button, Card, EmptyState, ErrorNote, Field, Icon, MethodBadge, Modal, PageHeader, Spinner, StatusBadge, inputClass, useToast } from "../ui.tsx";
 
 const SOURCE: Record<string, string> = { file: "Uploaded", url: "From a link", postman: "From Postman" };
@@ -188,6 +188,15 @@ export function ContractPage() {
     return [...m];
   }, [shown]);
   const lastClicked = useRef<string | null>(null); // for shift-click ranges
+  // When some endpoints already have tests, start with only the others selected: "Generate tests" then adds
+  // tests for what's new, instead of rebuilding everything.
+  const untested = useMemo(() => (c?.endpoints ?? []).filter((e) => !c?.coverage?.[e.key]).map((e) => e.key), [c]);
+  const preselected = useRef<number | null>(null);
+  useEffect(() => {
+    if (!c || preselected.current === c.id) return;
+    preselected.current = c.id;
+    if (untested.length > 0 && untested.length < c.endpoints.length) setSelected(new Set(untested));
+  }, [c, untested]);
 
   if (q.isPending) return <div className="flex justify-center py-20 text-muted"><Spinner size={24} /></div>;
   if (q.error || !c) return <ErrorNote error={q.error} />;
@@ -217,6 +226,8 @@ export function ContractPage() {
   });
   const allShownOn = visible.every(isOn), noneShownOn = !visible.some(isOn);
   const count = selected ? selected.size : all.length;
+  const publishedRuns = new Set(c.published.map((p) => p.run_id));
+  const ready = c.runs.filter((r) => ["passed", "passed_with_known_bugs"].includes(r.status) && !publishedRuns.has(r.id)).slice(0, 3);
   const chosen = selected && selected.size < all.length ? [...selected] : undefined;
 
   return (
@@ -242,8 +253,9 @@ export function ContractPage() {
         <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-5">
           <div className="lg:col-span-3">
             {c.format === "document" ? <DocumentCard c={c} /> : (
-              <Card title={<span>Endpoints <span className="font-normal text-muted">· {count} of {all.length} selected for testing</span></span>}
-                actions={<div className="flex gap-1">
+              <Card title={<span>Endpoints <span className="font-normal text-muted">· {count} of {all.length} selected for testing{all.length - untested.length > 0 ? ` · ${all.length - untested.length} already have tests` : ""}</span></span>}
+                actions={<div className="flex flex-wrap gap-1">
+                  {untested.length > 0 && untested.length < all.length && <Button size="sm" variant="ghost" icon="plus" onClick={() => setSelected(new Set(untested))}>Select untested ({untested.length})</Button>}
                   {gapsByEndpoint.size > 0 && <Button size="sm" variant={onlyGaps ? "secondary" : "ghost"} icon="alert" aria-pressed={onlyGaps} onClick={() => setOnlyGaps((v) => !v)}>With gaps ({gapsByEndpoint.size})</Button>}
                   <Button size="sm" variant="ghost" icon="check" disabled={allShownOn} onClick={() => selectShown(true)}>{filter ? "Select shown" : "Select all"}</Button>
                   <Button size="sm" variant="ghost" icon="x" disabled={noneShownOn} onClick={() => selectShown(false)}>{filter ? "Deselect shown" : "Deselect all"}</Button>
@@ -259,13 +271,15 @@ export function ContractPage() {
                         {g} <span className="font-normal text-muted">({on}/{eps.length})</span>
                       </label>
                       <ul className="divide-y divide-line">
-                        {eps.map((e) => <EndpointRow key={e.key} e={e} on={isOn(e.key)} gaps={gapsByEndpoint.get(e.key)} toggle={(shift) => toggle(e.key, shift)} />)}
+                        {eps.map((e) => <EndpointRow key={e.key} e={e} on={isOn(e.key)} gaps={gapsByEndpoint.get(e.key)} tested={c.coverage?.[e.key]} isNew={!!c.last_changes?.added?.includes(e.key)} toggle={(shift) => toggle(e.key, shift)} />)}
                       </ul>
                     </div>
                   );
                 })}
                 {shown.length === 0 && <p className="px-4 py-4 text-sm text-ink-2">{filter ? `No endpoint matches "${filter}"${onlyGaps ? " among those with gaps" : ""}.` : "No endpoint has an open gap."}</p>}
                 {count === 0 && <p className="border-t border-line px-4 py-3 text-sm text-ink-2">Select at least one endpoint to generate tests.</p>}
+                {untested.length === 0 && all.length > 0 && <p className="border-t border-line px-4 py-3 text-sm text-ink-2">Every endpoint already has tests. Generate again only to rebuild them; when the contract gains endpoints (upload a new version, or check for changes), they're selected here on their own.</p>}
+                {untested.length > 0 && untested.length < all.length && <p className="border-t border-line px-4 py-3 text-sm text-ink-2">Only the endpoints without tests are selected. When their tests pass, add them to your existing collection as a folder.</p>}
               </Card>
             )}
           </div>
@@ -283,7 +297,9 @@ export function ContractPage() {
               )}
             </Card>
             <Card title="In Postman">
-              {c.published.length === 0 ? <p className="px-4 py-4 text-sm text-ink-2">Nothing yet. After a run passes, you choose the workspace and collection on the run's page.</p> : (
+              {/* Runs whose tests can be added (passed, or only known bugs left) and haven't been yet: newest first. */}
+              {ready.length > 0 && <div className="divide-y divide-line border-b border-line">{ready.map((r) => <ReadyToPublish key={r.id} runId={r.id} />)}</div>}
+              {c.published.length === 0 ? (ready.length ? null : <p className="px-4 py-4 text-sm text-ink-2">Nothing yet. When a run passes (or its only failures are known bugs), you can add its tests here or on the run's page.</p>) : (
                 <ul className="divide-y divide-line">
                   {c.published.map((p) => (
                     <li key={p.id} className="px-4 py-2.5 text-sm">
@@ -308,7 +324,7 @@ export function ContractPage() {
   );
 }
 
-function EndpointRow({ e, on, gaps, toggle }: { e: Endpoint; on: boolean; gaps?: string[]; toggle: (shift: boolean) => void }) {
+function EndpointRow({ e, on, gaps, tested, isNew, toggle }: { e: Endpoint; on: boolean; gaps?: string[]; tested?: { run_id: number; published: boolean }; isNew?: boolean; toggle: (shift: boolean) => void }) {
   return (
     <li>
       <label className={`flex cursor-pointer select-none items-start gap-3 px-4 py-2.5 hover:bg-raised ${on ? "" : "opacity-60"}`}>
@@ -320,6 +336,13 @@ function EndpointRow({ e, on, gaps, toggle }: { e: Endpoint; on: boolean; gaps?:
           <span className="block truncate text-xs text-ink-2">{e.summary ?? <span className="text-muted">No summary</span>}</span>
         </span>
         <span className="flex shrink-0 flex-wrap justify-end gap-1">
+          {isNew && <span className="rounded-full px-2 text-[11px] font-medium text-accent" style={{ background: "color-mix(in srgb, var(--accent) 14%, transparent)" }}>New</span>}
+          {tested && (
+            <Link to={`/runs/${tested.run_id}`} onClick={(ev) => ev.stopPropagation()} title={`Tests from run #${tested.run_id}`}
+              className="inline-flex items-center gap-1 rounded-full px-2 text-[11px] font-medium text-good-ink" style={{ background: "color-mix(in srgb, var(--status-good) 14%, transparent)" }}>
+              <Icon name="check" size={11} />{tested.published ? "In Postman" : "Tests ready"}
+            </Link>
+          )}
           {gaps && (
             <a href={`#gap-${gaps[0]}`} onClick={(ev) => { ev.preventDefault(); document.getElementById(`gap-${gaps[0]}`)?.scrollIntoView({ behavior: "smooth", block: "center" }); }}
               title={`Contract gap${gaps.length === 1 ? "" : "s"} ${gaps.join(", ")}`}
