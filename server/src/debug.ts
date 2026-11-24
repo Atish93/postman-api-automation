@@ -16,11 +16,13 @@ export const baseName = (request: string) => request.replace(KNOWN_BUG, "");
 export const caseIdOf = (request: string) => baseName(request).match(/^(TC\d{2,3})\b/)?.[1] ?? null;
 
 // ---- Categories, in the order the run page lists them ----
-export type Category = "unexplained" | "api_bug" | "known_bug" | "test_defect" | "fixed" | "flaky";
-const ORDER: Category[] = ["unexplained", "api_bug", "known_bug", "test_defect", "flaky", "fixed"];
+// passes_now: it failed during the run but passed in the run's last pass, without a fix by the self-healer.
+export type Category = "unexplained" | "api_bug" | "known_bug" | "test_defect" | "fixed" | "flaky" | "passes_now";
+const ORDER: Category[] = ["unexplained", "api_bug", "known_bug", "test_defect", "flaky", "fixed", "passes_now"];
 
 function categoryOf(request: string, diagnoses: any[], passingNow: boolean): Category {
   const mine = diagnoses.filter((d) => d.request === request);
+  if (passingNow) return mine.some((d) => d.category === "test_defect") ? "fixed" : "passes_now";
   if (request.startsWith(KNOWN_BUG) && !mine.some((d) => d.category === "test_defect")) return "known_bug";
   if (mine.some((d) => d.category === "api_bug")) return "api_bug";
   if (mine.some((d) => d.category === "test_defect")) return passingNow ? "fixed" : "test_defect";
@@ -199,7 +201,7 @@ function historyOf(db: DB, run: any, request: string) {
     const cols = collectionsOf(JSON.parse(r.result_json));
     const execution = cols.flatMap((c) => c.executions ?? []).find((e: any) => same(e.request));
     const failedThere = cols.some((c) => (c.failures ?? []).some((f: any) => same(f.request)));
-    const outcome = failedThere ? "failed" : execution ? (execution.failed || execution.error ? "failed" : "passed") : cols.some((c) => c.executions) ? "not_run" : "unknown";
+    const outcome = failedThere ? "failed" : execution ? (execution.failed || execution.error || (execution.status ?? 0) >= 500 ? "failed" : "passed") : cols.some((c) => c.executions) ? "not_run" : "unknown";
     return { run_id: r.id, at: r.created_at, outcome };
   });
 }

@@ -65,7 +65,7 @@ export type AiCollectionResult = {
 };
 
 // ---- Debugging failures ----
-export type IssueCategory = "unexplained" | "api_bug" | "known_bug" | "test_defect" | "fixed" | "flaky";
+export type IssueCategory = "unexplained" | "api_bug" | "known_bug" | "test_defect" | "fixed" | "flaky" | "passes_now";
 export type Cause = { title: string; likelihood: "high" | "medium" | "low"; explanation: string; evidence_for?: string[]; evidence_against?: string[] };
 export type Fix = { kind: "report_api_bug" | "change_test" | "fix_environment" | "clarify_contract"; title: string; detail: string; change?: string; recommended?: boolean };
 export type Diagnosis = { request: string; assertion: string; category: string; confidence: string; evidence: string; fix_hint?: string; causes?: Cause[]; fixes?: Fix[] };

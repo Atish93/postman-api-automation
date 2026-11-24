@@ -130,7 +130,7 @@ function jobFor(db: DB, run: any, result: any, collection: number, issue: any, e
   const c = collectionsOf(result)[collection] ?? {};
   mkdirSync(dir, { recursive: true });
   const contractFile = run.contract_id ? writeContractFile(db, run.contract_id, env, dir) : null;
-  const passing = (c.executions ?? []).filter((e: any) => !e.failed && !e.error).map((e: any) => e.request);
+  const passing = (c.executions ?? []).filter((e: any) => !e.failed && !e.error && (e.status ?? 0) < 500).map((e: any) => e.request);
   const file = join(dir, "job.json");
   writeFileSync(file, JSON.stringify({
     ...extra, request: issue.request, collection: src.collection, source_uid: src.source_uid,

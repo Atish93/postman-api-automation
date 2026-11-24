@@ -191,3 +191,15 @@ test("the contract says which endpoints already have tests: from passed or publi
   c = (await call("GET", `/api/contracts/${contractId}`)).body;
   assert.equal(c.coverage["GET /pet/{petId}"].published, true);
 });
+
+test("a failure that passes by the end of the run is 'passes now'; a 5xx counts as failing in the history", async () => {
+  const r = result(true, true) as any;
+  r.collections[0].issues[1].state = "passing_now"; // FIND failed at first, then passed without a fix
+  r.collections[0].failures = r.collections[0].failures.filter((f: any) => f.request !== FIND);
+  r.collections[0].executions[0] = { ...r.collections[0].executions[0], passed: 1, failed: 0, status: 500 }; // UPLOAD: tests passed, but a 500
+  const id = insertRun("failed", r, "2026-11-24T12:00:00Z");
+  const run = (await call("GET", `/api/runs/${id}`)).body;
+  assert.equal(run.result.issues.find((i: any) => i.request === FIND).category, "passes_now");
+  const d = (await call("GET", `/api/runs/${id}/issue?request=${encodeURIComponent(UPLOAD)}`)).body;
+  assert.equal(d.history.at(-1).outcome, "failed");
+});
