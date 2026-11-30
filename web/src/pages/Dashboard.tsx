@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { api, type Dashboard } from "../api.ts";
-import { PassRateChart, RunsPerDayChart } from "../charts.tsx";
+import { FailedChecksChart, PassRateChart, RunsPerDayChart } from "../charts.tsx";
 import { money, percent, relativeTime } from "../format.ts";
 import { Card, EmptyState, ErrorNote, Icon, KindBadge, PageHeader, Spinner, StatusBadge } from "../ui.tsx";
 
@@ -29,7 +29,7 @@ function tiles(d: Dashboard) {
   const rateDiff = tw.pass_rate != null && lw.pass_rate != null ? Math.round((tw.pass_rate - lw.pass_rate) * 100) : null;
   const collections = new Set(d.known_bugs.map((b) => b.collection)).size;
   return (
-    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+    <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
       <StatTile
         label="Runs, last 7 days"
         value={String(tw.runs)}
@@ -37,14 +37,27 @@ function tiles(d: Dashboard) {
       />
       <StatTile
         label="Pass rate, last 7 days"
+        note={tw.known_bug_runs ? `${tw.known_bug_runs} of ${tw.runs} passed only because their failures are known bugs` : undefined}
         value={percent(tw.pass_rate)}
         delta={rateDiff == null ? { text: tw.pass_rate == null ? "No finished runs yet" : "No runs the 7 days before", tone: "neutral" }
           : { text: rateDiff === 0 ? "Same as the 7 days before" : `${rateDiff > 0 ? "+" : ""}${rateDiff} points vs the 7 days before`, tone: rateDiff > 0 ? "good" : rateDiff < 0 ? "bad" : "neutral", arrow: rateDiff > 0 ? "up" : rateDiff < 0 ? "down" : undefined }}
       />
+      <StatTile label="Failed checks, last 7 days" value={String(tw.failed_checks.known_bug + tw.failed_checks.new)}
+        note={`${tw.failed_checks.known_bug} in known bugs · ${tw.failed_checks.new} new${tw.failed_checks.server_errors ? ` · ${tw.failed_checks.server_errors} server errors` : ""}`} />
       <StatTile label="Open known bugs" value={String(d.known_bugs.length)} note={d.known_bugs.length ? `In ${collections} collection${collections === 1 ? "" : "s"}` : "None failing in the latest runs"} />
       <StatTile label="AI cost, last 7 days" value={money(tw.ai_cost_usd) || "$0"} note={`${tw.ai_runs} AI run${tw.ai_runs === 1 ? "" : "s"} · ${money(lw.ai_cost_usd) || "$0"} the 7 days before`} />
     </div>
   );
+}
+
+function groupKnownBugs(bugs: Dashboard["known_bugs"]) {
+  const m = new Map<string, { bug: Dashboard["known_bugs"][number]; count: number }>();
+  for (const b of bugs) {
+    const k = `${b.run_id}-${b.request}`;
+    const g = m.get(k);
+    if (g) g.count++; else m.set(k, { bug: b, count: 1 });
+  }
+  return [...m.values()];
 }
 
 function GettingStarted() {
@@ -87,6 +100,7 @@ export function DashboardPage() {
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <RunsPerDayChart daily={d.daily} />
             <PassRateChart daily={d.daily} />
+            <div className="lg:col-span-2"><FailedChecksChart daily={d.daily} /></div>
           </div>
           <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-5">
             <Card className="lg:col-span-3" title="Latest runs" actions={<Link to="/runs" className="text-xs text-accent hover:underline">All runs</Link>}>
@@ -110,13 +124,15 @@ export function DashboardPage() {
               {d.known_bugs.length === 0 ? (
                 <p className="px-4 py-6 text-sm text-ink-2">No known bugs are failing in the latest runs.</p>
               ) : (
-                <ul className="divide-y divide-line">
-                  {d.known_bugs.map((b) => (
+                // Scrolls within the card, so a long list doesn't stretch the page. Requests with the same name in the
+                // same run are listed once.
+                <ul className="max-h-[28rem] divide-y divide-line overflow-y-auto">
+                  {groupKnownBugs(d.known_bugs).map(({ bug: b, count }) => (
                     <li key={`${b.run_id}-${b.request}`}>
                       <Link to={`/runs/${b.run_id}`} className="flex gap-3 px-4 py-2.5 hover:bg-raised">
                         <Icon name="bug" className="mt-0.5 shrink-0 text-warning" />
                         <span className="min-w-0">
-                          <span className="block text-sm">{b.request}</span>
+                          <span className="block text-sm">{b.request}{count > 1 && <span className="text-muted"> ×{count}</span>}</span>
                           <span className="block truncate text-xs text-muted">{b.collection} · {b.environment}</span>
                         </span>
                       </Link>

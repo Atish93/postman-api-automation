@@ -57,11 +57,11 @@ function ChartFrame({ title, legend, table, children }: { title: string; legend?
   );
 }
 
-// A stacked segment: rounded on top only if it is the top non-empty segment of its day.
+// A stacked segment: rounded on top only if it is the top non-empty segment of its day. `order`: the series, bottom first.
 function Segment(props: any) {
-  const { x, y, width, height, fill, payload, dataKey } = props;
+  const { x, y, width, height, fill, payload, dataKey, order = OUTCOMES } = props;
   if (!height || height <= 0) return null;
-  const top = [...OUTCOMES].reverse().find((o) => (payload[o.key] ?? 0) > 0)?.key;
+  const top = [...order].reverse().find((o: { key: string }) => (payload[o.key] ?? 0) > 0)?.key;
   const gap = 2; // surface gap between stacked segments
   const h = Math.max(height - gap, 1);
   const r = dataKey === top ? Math.min(4, width / 2, h) : 0;
@@ -123,6 +123,74 @@ export function RunsPerDayChart({ daily }: { daily: Day[] }) {
             />
             {OUTCOMES.map((o) => (
               <Bar key={o.key} dataKey={o.key} stackId="runs" fill={o.color} shape={<Segment />} isAnimationActive={false} />
+            ))}
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+    </ChartFrame>
+  );
+}
+
+// Failed checks per day, in every run: a run whose only failures are known bugs counts as passed, but its failures
+// are still failures. Bottom of the stack first.
+export const CHECKS = [
+  { key: "checks_known_bug", label: "In known bugs", color: "var(--status-warning)", icon: "bug" },
+  { key: "checks_new", label: "New failures", color: "var(--status-critical)", icon: "x" },
+] as const;
+
+export function FailedChecksChart({ daily }: { daily: Day[] }) {
+  const table = (
+    <table className="w-full text-xs">
+      <thead className="text-left text-muted">
+        <tr><th className="py-1 font-medium">Day</th>{CHECKS.map((c) => <th key={c.key} className="py-1 text-right font-medium">{c.label}</th>)}<th className="py-1 text-right font-medium">Server errors</th><th className="py-1 text-right font-medium">Runs</th></tr>
+      </thead>
+      <tbody className="tabular">
+        {[...daily].reverse().filter((d) => d.total).map((d) => (
+          <tr key={d.date} className="border-t border-line">
+            <td className="py-1">{shortDate(d.date)}</td>
+            {CHECKS.map((c) => <td key={c.key} className="py-1 text-right">{d[c.key]}</td>)}
+            <td className="py-1 text-right">{d.server_errors}</td>
+            <td className="py-1 text-right">{d.total}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+  return (
+    <ChartFrame title="Failed checks per day" legend={<Legend items={[...CHECKS]} />} table={table}>
+      <p className="px-2 text-xs text-muted">Every failed check in every run, including runs that passed because their only failures are known bugs.</p>
+      <div className="mt-1 h-52">
+        <ResponsiveContainer width="100%" height="100%">
+          <BarChart data={daily} margin={{ top: 8, right: 8, bottom: 0, left: -12 }} barCategoryGap="22%" maxBarSize={24}>
+            <CartesianGrid vertical={false} stroke="var(--line)" />
+            <XAxis dataKey="date" tickFormatter={shortDate} tick={axisTick} axisLine={{ stroke: "var(--axis)" }} tickLine={false} interval="preserveStartEnd" minTickGap={24} />
+            <YAxis allowDecimals={false} tick={axisTick} axisLine={false} tickLine={false} width={40} />
+            <Tooltip
+              cursor={{ fill: "var(--line)", opacity: 0.5 }}
+              content={({ active, payload }) => {
+                if (!active || !payload?.length) return null;
+                const d = payload[0].payload as Day;
+                return (
+                  <TooltipBox>
+                    <div className="mb-1 font-medium">{shortDate(d.date)}</div>
+                    {d.total === 0 ? <div className="text-muted">No runs</div> : d.checks_known_bug + d.checks_new === 0 ? <div className="text-ink-2">No failed checks in {d.total} runs</div> : (
+                      <>
+                        {CHECKS.filter((c) => d[c.key] > 0).map((c) => (
+                          <div key={c.key} className="flex items-center gap-1.5">
+                            <span className="inline-block size-2 rounded-sm" style={{ background: c.color }} />
+                            <span className="text-ink-2">{c.label}</span>
+                            <span className="tabular ml-auto pl-3 font-medium">{d[c.key]}</span>
+                          </div>
+                        ))}
+                        <div className="mt-1 border-t border-line pt-1 text-ink-2">{d.server_errors ? `${d.server_errors} server error${d.server_errors === 1 ? "" : "s"} · ` : ""}{d.total} run{d.total === 1 ? "" : "s"}</div>
+                      </>
+                    )}
+                  </TooltipBox>
+                );
+              }}
+            />
+            {CHECKS.map((c) => (
+              <Bar key={c.key} dataKey={c.key} stackId="checks" fill={c.color} shape={<Segment order={CHECKS} />} isAnimationActive={false} />
             ))}
           </BarChart>
         </ResponsiveContainer>

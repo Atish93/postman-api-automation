@@ -164,11 +164,20 @@ export type Run = {
 };
 export type RunEvent = { seq: number; type: string; data: Record<string, any>; created_at: string };
 
+export type DashboardWindow = {
+  runs: number; pass_rate: number | null; ai_cost_usd: number; ai_runs: number;
+  known_bug_runs: number; // runs that passed only because their failures are known bugs
+  failed_checks: { known_bug: number; new: number; server_errors: number };
+};
 export type Dashboard = {
   days: number;
-  this_week: { runs: number; pass_rate: number | null; ai_cost_usd: number; ai_runs: number };
-  last_week: { runs: number; pass_rate: number | null; ai_cost_usd: number; ai_runs: number };
-  daily: { date: string; passed: number; known_bugs: number; failed: number; server_issue: number; other: number; total: number; pass_rate: number | null }[];
+  this_week: DashboardWindow;
+  last_week: DashboardWindow;
+  daily: {
+    date: string; passed: number; known_bugs: number; failed: number; server_issue: number; other: number; total: number; pass_rate: number | null;
+    // Failed checks that day across all runs (a run that passed with known bugs still has failures), and server errors.
+    checks_known_bug: number; checks_new: number; server_errors: number;
+  }[];
   known_bugs: { request: string; collection: string; environment: string; run_id: number; seen_at: string }[];
   latest_runs: { id: number; kind: "plain" | "ai"; ai_mode: "regression" | "build" | null; status: RunStatus; collection: string; environment: string; failed_assertions: number | null; cost_usd: number | null; created_at: string; finished_at: string | null }[];
 };

@@ -176,12 +176,13 @@ function RequestRow({ e }: { e: Execution | (RunEvent["data"] & { request: strin
   const failed: { name: string; error: string }[] = "assertions" in e && Array.isArray(e.assertions) ? e.assertions.filter((a: any) => a.error) : ((e as { failed_assertions?: { name: string; error: string }[] }).failed_assertions ?? []); // live records list only the failures
   const status = e.status as number | null;
   const tone = e.error || (status ?? 0) >= 500 ? "var(--status-serious)" : failed.length ? "var(--status-critical)" : "var(--status-good)";
-  const label = e.error ? "No response" : failed.length ? `${failed.length} failed` : "Passed";
+  // A server error is a failure even when the request's own tests passed.
+  const label = e.error ? "No response" : failed.length ? `${failed.length} failed` : (status ?? 0) >= 500 ? "Server error" : "Passed";
   return (
     <li>
       <button className="flex w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-raised" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
         <span className="flex w-24 shrink-0 items-center gap-1.5 text-xs">
-          <span style={{ color: tone }}><Icon name={e.error || failed.length ? (status && status >= 500 ? "plug" : "x") : "check"} size={13} /></span>
+          <span style={{ color: tone }}><Icon name={e.error || (status ?? 0) >= 500 ? "plug" : failed.length ? "x" : "check"} size={13} /></span>
           <span className="text-ink-2">{label}</span>
         </span>
         <span className="min-w-0 flex-1 truncate text-sm">{e.request}</span>

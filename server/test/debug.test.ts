@@ -203,3 +203,25 @@ test("a failure that passes by the end of the run is 'passes now'; a 5xx counts 
   const d = (await call("GET", `/api/runs/${id}/issue?request=${encodeURIComponent(UPLOAD)}`)).body;
   assert.equal(d.history.at(-1).outcome, "failed");
 });
+
+test("the dashboard counts failed checks of runs that passed with known bugs, split from new ones", async () => {
+  const before = (await call("GET", "/api/dashboard?days=7")).body;
+  const t = new Date().toISOString();
+  const plain = { environment: { label: "Pets" }, executions: [
+    { request: "KNOWN BUG - TC01 a", status: 200, assertions: [{ name: "x", error: "boom" }, { name: "y", error: "boom" }] },
+    { request: "KNOWN BUG - TC02 b", status: 500, assertions: [{ name: "x", error: null }] }, // a 5xx with passing tests: a server error, no failed check
+    { request: "TC03 c", status: 200, assertions: [{ name: "x", error: "boom" }] },
+  ] };
+  const ai = { collections: [{ failures: [{ request: "KNOWN BUG - TC04 d", assertion: "x", error: "e" }, { request: "TC05 e", assertion: "Server responded without error", error: "status 500" }],
+    executions: [{ request: "TC05 e", status: 500, passed: 0, failed: 0 }] }] };
+  const ins = db.prepare("INSERT INTO runs (collection_name, environment_label, kind, ai_mode, status, result_json, created_at, finished_at) VALUES ('d', 'Pets', ?, ?, ?, ?, ?, ?)");
+  ins.run("plain", null, "passed_with_known_bugs", JSON.stringify(plain), t, t);
+  ins.run("ai", "regression", "failed", JSON.stringify(ai), t, t);
+  const after = (await call("GET", "/api/dashboard?days=7")).body;
+  const today = (x: any) => x.daily.at(-1);
+  assert.equal(today(after).checks_known_bug - today(before).checks_known_bug, 3);
+  assert.equal(today(after).checks_new - today(before).checks_new, 2);
+  assert.equal(today(after).server_errors - today(before).server_errors, 2);
+  assert.equal(after.this_week.known_bug_runs - before.this_week.known_bug_runs, 1);
+  assert.equal(after.this_week.failed_checks.known_bug - before.this_week.failed_checks.known_bug, 3);
+});
