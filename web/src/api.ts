@@ -184,6 +184,8 @@ export type Dashboard = {
   environments: { id: number; label: string }[];
   // The one answer, and what needs a person (each with one action).
   health: { status: "good" | "attention" | "none"; message: string };
+  // Distinct failing test cases in the latest run of each collection + environment; change: since each one's run before.
+  issues: { open: number; new: number; known: number; change: number | null; fixed: number };
   todos: { kind: "failed_run" | "stopped_run" | "ready" | "maybe_fixed" | "gaps"; title: string; detail: string; action: string; link: string; at: string | null }[];
   known_bugs: { request: string; collection: string; environment: string; run_id: number; seen_at: string }[];
   latest_runs: { id: number; kind: "plain" | "ai"; ai_mode: "regression" | "build" | "contract" | null; status: RunStatus; collection: string; environment: string; failed_assertions: number | null; cost_usd: number | null; created_at: string; finished_at: string | null }[];

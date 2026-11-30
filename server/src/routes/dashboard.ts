@@ -2,7 +2,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { DB } from "../db.ts";
-import { KNOWN_BUG, collectionOfRun, descriptionsOf, isRecorded } from "../knownBugs.ts";
+import { KNOWN_BUG, collectionOfRun, descriptionsOf, failuresOf, isRecorded } from "../knownBugs.ts";
 import { contractGaps } from "../debug.ts";
 
 // Run statuses grouped the way the dashboard shows them.
@@ -52,6 +52,68 @@ export function checkCounts(resultJson: string | null, collectionOf?: (i: number
     out.server_errors += (c.executions ?? []).filter((e: any) => !!e.error || (e.status ?? 0) >= 500).length;
   });
   return out;
+}
+
+// A run's collection + environment, the way the latest-run query groups them.
+const groupOf = (r: any) => `${r.collection_id ?? (r.contract_id != null ? `contract:${r.contract_id}` : `deleted:${r.collection_name}`)}|${r.environment_id ?? `deleted:${r.environment_label}`}`;
+// The test case an issue is about: its collection and request name (marking it a known bug renames it, same issue).
+const issueKey = (r: any, request: string) =>
+  `${r.collection_id ?? (r.contract_id != null ? `contract:${r.contract_id}` : `deleted:${r.collection_name}`)}|${request.startsWith(KNOWN_BUG) ? request.slice(KNOWN_BUG.length) : request}`;
+
+// The failing test cases of a run, each once: known if every failed check of it is recorded (strict rule), else new.
+export function failingCases(run: any, collectionOf: (i: number) => any | null): Map<string, "new" | "known"> {
+  const out = new Map<string, "new" | "known">();
+  const result = run.result_json ? JSON.parse(run.result_json) : null;
+  if (!result) return out;
+  const n = Array.isArray(result.executions) ? 1 : (result.collections ?? []).length;
+  for (let i = 0; i < n; i++) {
+    const c = collectionOf(i), d = c ? descriptionsOf(c) : null;
+    for (const f of failuresOf(result, Array.isArray(result.executions) ? undefined : i)) {
+      const known = d ? isRecorded(d, f) : f.request.startsWith(KNOWN_BUG);
+      const key = issueKey(run, f.request);
+      out.set(key, out.get(key) === "new" || !known ? "new" : "known");
+    }
+  }
+  return out;
+}
+
+// Open issues: distinct failing test cases in the latest run of each collection + environment (one test case failing
+// in several environments is one issue). change: against each collection + environment's run before its latest.
+// fixed: test cases that failed in this period and pass in the latest run of every collection + environment they failed in.
+function openIssues(db: DB, latestAll: any[], periodRunIds: number[], periodFrom: string, env: string, envArgs: any[],
+  collectionsOf: (r: any, result: any) => (i: number) => any | null) {
+  const casesOf = (r: any) => failingCases(r, collectionsOf(r, r.result_json ? JSON.parse(r.result_json) : null));
+  const merge = (rs: any[]) => {
+    const m = new Map<string, "new" | "known">();
+    for (const r of rs) for (const [k, v] of casesOf(r)) m.set(k, m.get(k) === "new" || v === "new" ? "new" : "known");
+    return m;
+  };
+  // Runs that stopped early didn't run every test: their failures count, but nothing in them counts as passing.
+  const STOPPED = new Set(["error", "server_issue", "circuit_breaker"]);
+  const open = merge(latestAll);
+  const previousRuns = latestAll.map((r) => db.prepare(`SELECT * FROM runs WHERE id < ? AND finished_at IS NOT NULL AND status != 'cancelled' ${env}
+      AND COALESCE(collection_id, -1) = COALESCE(?, -1) AND COALESCE(contract_id, -1) = COALESCE(?, -1) AND collection_name = ?
+      AND COALESCE(environment_id, -1) = COALESCE(?, -1) ORDER BY id DESC LIMIT 1`)
+    .get(r.id, ...envArgs, r.collection_id ?? null, r.contract_id ?? null, r.collection_name, r.environment_id ?? null) as any)
+    .filter(Boolean);
+  const before = merge(previousRuns);
+
+  const latestByGroup = new Map(latestAll.map((r) => [groupOf(r), r]));
+  const inPeriod = periodRunIds.length
+    ? db.prepare(`SELECT * FROM runs WHERE id IN (${periodRunIds.map(() => "?").join(",")}) AND finished_at >= ?`).all(...periodRunIds, periodFrom) as any[]
+    : [];
+  const fixed = new Set<string>();
+  for (const r of inPeriod) {
+    const latest = latestByGroup.get(groupOf(r));
+    if (!latest || latest.id === r.id || STOPPED.has(latest.status)) continue;
+    for (const k of casesOf(r).keys()) if (!open.has(k)) fixed.add(k);
+  }
+  const count = (m: Map<string, string>, v: string) => [...m.values()].filter((x) => x === v).length;
+  return {
+    open: open.size, new: count(open, "new"), known: count(open, "known"),
+    change: previousRuns.length ? open.size - before.size : null,
+    fixed: fixed.size,
+  };
 }
 
 export function dashboardRoutes(app: FastifyInstance, db: DB) {
@@ -137,6 +199,8 @@ export function dashboardRoutes(app: FastifyInstance, db: DB) {
         .map((n) => ({ request: n.slice("KNOWN BUG - ".length), collection: r.collection_name, environment: r.environment_label, run_id: r.id, seen_at: r.finished_at })),
     );
 
+    const issues = openIssues(db, latestAll, runs.map((r) => r.id), dayAgo(days - 1), env, envArgs, collectionsOf);
+
     // What needs a person, most urgent first, each with one action.
     const todos: { kind: string; title: string; detail: string; action: string; link: string; at: string | null }[] = [];
     for (const r of latestAll.filter((r) => r.status === "failed").slice(0, 3)) {
@@ -189,7 +253,7 @@ export function dashboardRoutes(app: FastifyInstance, db: DB) {
       days, environment_id: q.environment_id ?? null,
       environments: db.prepare("SELECT id, label FROM environments ORDER BY label").all(),
       current, previous, this_week: window(6, 0), last_week: window(13, 7),
-      health, todos: todos.slice(0, 6),
+      health, todos: todos.slice(0, 6), issues,
       daily, known_bugs: knownBugs, latest_runs: latestRuns,
     };
   });

@@ -112,19 +112,24 @@ function Numbers({ d }: { d: Dashboard }) {
   const rateDiff = c.pass_rate != null && p.pass_rate != null ? Math.round((c.pass_rate - p.pass_rate) * 100) : null;
   const runDiff = c.runs - p.runs;
   const costDiff = c.ai_cost_usd - p.ai_cost_usd;
-  const failed = c.failed_checks.known_bug + c.failed_checks.new;
   const before = `the ${days} days before`;
+  const is = d.issues;
   return (
-    <section aria-label={`Last ${days} days`} className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+    <section aria-label={`Last ${days} days`} className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+      <StatCard label="Open issues" value={is.open}
+        delta={is.change == null ? undefined : is.change === 0 ? { text: "same", tone: "neutral" } : { text: `${is.change > 0 ? "▲" : "▼"} ${Math.abs(is.change)}`, tone: is.change > 0 ? "bad" : "good" }}
+        help="Failing test cases in the latest run of each collection. A test case failing in several runs or environments counts once. The change is since each collection's run before."
+        split={[{ value: is.new, color: TONE.bad }, { value: is.known, color: TONE.known }]}
+        note={`${is.new} new · ${is.known} known bug${is.known === 1 ? "" : "s"}`} />
+      <StatCard label="Fixed" value={is.fixed} delta={{ text: "this period", tone: is.fixed ? "good" : "neutral" }}
+        help={`Test cases that failed in the last ${days} days and pass in their collection's latest run.`}
+        split={[{ value: is.fixed ? 1 : 0, color: TONE.good }]} note={`stopped failing in ${days} days`} />
       <StatCard label="Pass rate" value={percent(c.pass_rate)}
         delta={rateDiff == null ? undefined : { text: `${rateDiff > 0 ? "+" : ""}${rateDiff} pts`, tone: rateDiff > 0 ? "good" : rateDiff < 0 ? "bad" : "neutral" }}
         help={`Runs that passed in the last ${days} days, including ${c.known_bug_runs} whose only failures are known bugs. Compared with ${before}.`}
         trend={d.daily.map((x) => (x.pass_rate == null ? null : x.pass_rate * 100))} trendColor={TONE.good} />
       <StatCard label="Runs" value={c.runs} delta={{ text: runDiff === 0 ? "same" : `${runDiff > 0 ? "+" : "−"}${Math.abs(runDiff)}`, tone: "neutral" }}
         help={`Finished runs in the last ${days} days (${p.runs} ${before}). Cancelled runs aren't counted.`} trend={d.daily.map((x) => x.total)} />
-      <StatCard label="Failed checks" value={failed} delta={{ text: c.failed_checks.new ? `${c.failed_checks.new} new` : "none new", tone: c.failed_checks.new ? "bad" : "good" }}
-        help={`${c.failed_checks.known_bug} in known bugs, ${c.failed_checks.new} new. ${c.failed_checks.server_errors} requests got a server error.`}
-        trend={d.daily.map((x) => x.checks_known_bug + x.checks_new)} trendColor={TONE.bad} />
       <StatCard label="AI cost" value={money(c.ai_cost_usd) || "$0"}
         delta={Math.abs(costDiff) < 0.005 ? undefined : { text: `${costDiff > 0 ? "+" : "−"}${money(Math.abs(costDiff))}`, tone: costDiff > 0 ? "bad" : "good" }}
         help={`Estimated at API prices for ${c.ai_runs} AI run${c.ai_runs === 1 ? "" : "s"} (${money(p.ai_cost_usd) || "$0"} ${before}). Your Claude Console has the billed amount.`}

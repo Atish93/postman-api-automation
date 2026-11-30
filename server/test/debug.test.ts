@@ -258,3 +258,21 @@ test("dashboard: a period and the one before, an environment filter, the health 
   assert.equal(e.latest_runs.length, 0);
   assert.ok(e.environments.some((x: any) => x.label === "Empty"));
 });
+
+test("dashboard: open issues count each failing test case once, and fixed ones", async () => {
+  const before = (await call("GET", "/api/dashboard?days=7")).body.issues;
+  const t = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+  const run = (env: string, status: string, executions: any[], at: string) =>
+    db.prepare("INSERT INTO runs (collection_name, environment_label, kind, status, result_json, created_at, finished_at) VALUES ('Issues demo', ?, 'plain', ?, ?, ?, ?)")
+      .run(env, status, JSON.stringify({ environment: { label: env }, executions }), at, at);
+  const fail = (request: string) => ({ request, status: 200, assertions: [{ name: "x", error: "boom" }] });
+  // Earlier run in A: TC1, TC2 and TC9 failed. Latest in A: TC1 and TC2 fail (TC9 fixed); in B: TC1 fails and a known bug.
+  run("Env A", "failed", [fail("TC1 a"), fail("TC2 b"), fail("TC9 z")], t(30));
+  run("Env A", "failed", [fail("TC1 a"), fail("TC2 b")], t(20));
+  run("Env B", "failed", [fail("TC1 a"), fail("KNOWN BUG - TC3 c")], t(10));
+  const after = (await call("GET", "/api/dashboard?days=7")).body.issues;
+  assert.equal(after.open - before.open, 3, "TC1 (in two environments) once, TC2, and TC3");
+  assert.equal(after.new - before.new, 2);
+  assert.equal(after.known - before.known, 1);
+  assert.equal(after.fixed - before.fixed, 1, "TC9");
+});

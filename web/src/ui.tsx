@@ -304,9 +304,12 @@ export function Sparkline({ values, color = "var(--accent)" }: { values: (number
 }
 
 // A headline number: a short label, the value, how it changed, a trend, and the details in an InfoTip.
-export function StatCard({ label, value, delta, help, trend, trendColor }: {
+// split: a bar of parts (e.g. new vs known), in place of a trend line; note: one line under it.
+export function StatCard({ label, value, delta, help, trend, trendColor, split, note }: {
   label: string; value: ReactNode; delta?: { text: string; tone: "good" | "bad" | "neutral" }; help?: string; trend?: (number | null)[]; trendColor?: string;
+  split?: { value: number; color: string }[]; note?: string;
 }) {
+  const total = split?.reduce((n, p) => n + p.value, 0) ?? 0;
   const tone = delta?.tone === "good" ? "text-good-ink" : delta?.tone === "bad" ? "text-bad-ink" : "text-ink-2";
   return (
     <div className="flex flex-col gap-1.5 rounded-xl border border-line bg-card p-4">
@@ -316,6 +319,12 @@ export function StatCard({ label, value, delta, help, trend, trendColor }: {
         {delta && <span className={`text-xs font-semibold ${tone}`}>{delta.text}</span>}
       </div>
       {trend && <Sparkline values={trend} color={trendColor} />}
+      {split && (
+        <div className="mt-1 flex h-1.5 overflow-hidden rounded-full bg-line" role="img" aria-label={note}>
+          {total > 0 && split.map((p, i) => <span key={i} style={{ width: `${(p.value / total) * 100}%`, background: p.color }} />)}
+        </div>
+      )}
+      {note && <span className="text-xs text-ink-2">{note}</span>}
     </div>
   );
 }
