@@ -3,7 +3,8 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
-import { api, type Dashboard, type RunStatus } from "../api.ts";
+import { api, type Dashboard } from "../api.ts";
+import { RunRow } from "../runLook.tsx";
 import { ResultsChart } from "../charts.tsx";
 import { money, percent, relativeTime } from "../format.ts";
 import { Card, EmptyState, ErrorNote, Icon, PageHeader, Segmented, Spinner, StatCard, StatusDot, TONE } from "../ui.tsx";
@@ -175,40 +176,13 @@ function ToDo({ d }: { d: Dashboard }) {
   );
 }
 
-// ---- Recent runs: a dot, a name, one result ----
-const RESULT: Partial<Record<RunStatus, { label: (failed: number | null) => string; color: string }>> = {
-  passed: { label: () => "Passed", color: TONE.good },
-  passed_with_known_bugs: { label: () => "Known bugs only", color: TONE.known },
-  failed: { label: (n) => (n ? `${n} failed` : "Failed"), color: TONE.bad },
-  server_issue: { label: () => "Server issue", color: TONE.server },
-  circuit_breaker: { label: () => "Stopped", color: TONE.neutral },
-  error: { label: () => "Error", color: TONE.neutral },
-  cancelled: { label: () => "Cancelled", color: TONE.neutral },
-  queued: { label: () => "Queued", color: TONE.accent },
-  running: { label: () => "Running", color: TONE.accent },
-};
-const KIND = (r: Dashboard["latest_runs"][number]) => (r.kind === "plain" ? "Plain" : r.ai_mode === "contract" ? "AI contract" : r.ai_mode === "build" ? "AI build" : "AI");
-
+// ---- Recent runs: a dot, a name, one result (the same rows as the runs page) ----
 function RecentRuns({ d }: { d: Dashboard }) {
   return (
     <Card title="Recent runs" actions={<Link to="/runs" className="text-sm text-accent hover:underline">All runs</Link>}>
       {d.latest_runs.length === 0 ? <p className="px-4 py-8 text-sm text-ink-2">No runs for this environment yet.</p> : (
         <ul className="divide-y divide-line">
-          {d.latest_runs.slice(0, 6).map((r) => {
-            const look = RESULT[r.status] ?? { label: () => r.status, color: TONE.neutral };
-            return (
-              <li key={r.id}>
-                <Link to={`/runs/${r.id}`} className="flex items-center gap-3 px-4 py-2.5 hover:bg-raised">
-                  <StatusDot color={look.color} label={look.label(r.failed_assertions)} />
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate font-medium">{r.collection}</div>
-                    <div className="truncate text-xs text-muted">{KIND(r)} · {r.environment} · {relativeTime(r.finished_at ?? r.created_at)}</div>
-                  </div>
-                  <span className="shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold" style={{ color: look.color, background: `color-mix(in srgb, ${look.color} 14%, transparent)` }}>{look.label(r.failed_assertions)}</span>
-                </Link>
-              </li>
-            );
-          })}
+          {d.latest_runs.slice(0, 6).map((r) => <li key={r.id}><RunRow r={r} /></li>)}
         </ul>
       )}
     </Card>

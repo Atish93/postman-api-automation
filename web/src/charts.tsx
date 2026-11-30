@@ -15,7 +15,7 @@ type Day = Dashboard["daily"][number];
 // Bottom of the stack first.
 export const OUTCOMES = [
   { key: "passed", label: "Passed", color: "var(--status-good)", icon: "check" },
-  { key: "known_bugs", label: "Passed, known bugs", color: "var(--status-warning)", icon: "bug" },
+  { key: "known_bugs", label: "Known bugs only", color: "var(--status-warning)", icon: "bug" },
   { key: "failed", label: "Failed", color: "var(--status-critical)", icon: "x" },
   { key: "server_issue", label: "Server issue", color: "var(--status-serious)", icon: "plug" },
   { key: "other", label: "Other (error, breaker)", color: "var(--status-neutral)", icon: "alert" },

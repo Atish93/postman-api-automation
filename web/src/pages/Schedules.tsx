@@ -160,7 +160,7 @@ export function SchedulesPage() {
   const collections = useQuery({ queryKey: ["collections"], queryFn: api.collections });
   return (
     <>
-      <PageHeader title="Schedules" subtitle="Collections that run by themselves, e.g. every weekday morning on Stg."
+      <PageHeader title="Schedules" help="Collections that run by themselves, e.g. every weekday morning on Stg."
         actions={<Button variant="primary" icon="plus" disabled={!collections.data?.length} onClick={() => setCreating(true)}>New schedule</Button>} />
       {collections.data?.length === 0 ? (
         <Card><EmptyState icon="clock" title="Add a collection first">Schedules run a collection on an environment at set times.</EmptyState></Card>

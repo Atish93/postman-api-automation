@@ -125,7 +125,7 @@ export function CollectionsPage() {
 
   return (
     <>
-      <PageHeader title="Collections" subtitle="Postman collections you can run against any environment." actions={actions} />
+      <PageHeader title="Collections" help="Postman collections you can run against any environment, plain (free) or with the AI agents." actions={actions} />
       {upload.element}
       <ErrorNote error={list.error} />
       {list.isPending ? <div className="flex justify-center py-20 text-muted"><Spinner size={24} /></div> : list.data?.length === 0 ? (

@@ -10,7 +10,7 @@ export function EnvironmentsPage() {
   const actions = <>{(envs.data?.length ?? 0) >= 2 && <Link to="/environments/compare"><Button icon="columns">Compare and copy</Button></Link>}{newButton}</>;
   return (
     <>
-      <PageHeader title="Environments" subtitle="Where collections run: a base URL, a health check and variables." actions={actions} />
+      <PageHeader title="Environments" help="Where collections run: a base URL, a health check and variables (secret ones are stored encrypted)." actions={actions} />
       <ErrorNote error={envs.error} />
       {envs.isPending ? <div className="flex justify-center py-20 text-muted"><Spinner size={24} /></div> : envs.data?.length === 0 ? (
         <Card><EmptyState icon="globe" title="No environments yet" action={newButton}>Add one for each place you test, e.g. Test, Stg and Prod.</EmptyState></Card>

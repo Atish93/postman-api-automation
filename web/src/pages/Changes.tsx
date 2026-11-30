@@ -23,7 +23,7 @@ export function ChangesPage() {
 
   return (
     <>
-      <PageHeader title="AI changes" subtitle="Every change the self-healer made to a test, and what happened to it." />
+      <PageHeader title="AI changes" help="Every change the self-healer made to a test, and whether it was kept or undone." />
       <div className="mb-4">
         <Segmented value={filter} onChange={setFilter} options={[
           { value: "all", label: "All", count: changes.length },

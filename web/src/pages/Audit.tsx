@@ -35,7 +35,7 @@ export function AuditPage() {
   const runId = (e: AuditEntry) => (typeof e.details?.run_id === "number" ? e.details.run_id : null);
   return (
     <>
-      <PageHeader title="Audit log" subtitle="Who changed what, and when: logins, settings, environments (which keys, never the values), runs and every AI approval." />
+      <PageHeader title="Audit log" help="Who changed what, and when: logins, settings, environments (which keys, never the values), runs and every AI approval." />
       <form className="mb-4 grid gap-3 sm:grid-cols-[14rem_1fr_auto] sm:items-end" onSubmit={(e) => { e.preventDefault(); setSearch(q.trim()); }}>
         <Field label="Show">
           <select className={inputClass} value={action} onChange={(e) => setAction(e.target.value)}>{GROUPS.map((g) => <option key={g.value} value={g.value}>{g.label}</option>)}</select>

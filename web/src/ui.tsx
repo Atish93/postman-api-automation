@@ -62,10 +62,10 @@ export const STATUS: Record<RunStatus, { label: string; color: string; icon: str
   queued: { label: "Queued", color: "var(--status-neutral)", icon: "clock" },
   running: { label: "Running", color: "var(--accent)", icon: "spinner" },
   passed: { label: "Passed", color: "var(--status-good)", icon: "check" },
-  passed_with_known_bugs: { label: "Passed, known bugs", color: "var(--status-warning)", icon: "bug" },
+  passed_with_known_bugs: { label: "Known bugs only", color: "var(--status-warning)", icon: "bug" },
   failed: { label: "Failed", color: "var(--status-critical)", icon: "x" },
   server_issue: { label: "Server issue", color: "var(--status-serious)", icon: "plug" },
-  circuit_breaker: { label: "Breaker tripped", color: "var(--status-serious)", icon: "pause" },
+  circuit_breaker: { label: "Stopped early", color: "var(--status-serious)", icon: "pause" },
   error: { label: "Error", color: "var(--status-neutral)", icon: "alert" },
   cancelled: { label: "Cancelled", color: "var(--status-neutral)", icon: "ban" },
 };

@@ -6,9 +6,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { api, type ContractCheck, type ContractDetail, type ContractGap, type Endpoint, type Environment } from "../api.ts";
 import { EndpointChips } from "../RunParts.tsx";
+import { RUN_RESULT, ResultPill } from "../runLook.tsx";
 import { dateTime, money, relativeTime } from "../format.ts";
 import { GroupCheckbox, ReadyToPublish } from "../ContractRun.tsx";
-import { Button, Card, EmptyState, ErrorNote, Field, Icon, MethodBadge, Modal, PageHeader, Spinner, StatusBadge, inputClass, useToast } from "../ui.tsx";
+import { Button, Card, EmptyState, ErrorNote, Field, Icon, MethodBadge, Modal, PageHeader, Spinner, StatusBadge, inputClass, useToast, InfoTip, StatusDot } from "../ui.tsx";
 
 const SOURCE: Record<string, string> = { file: "Uploaded", url: "From a link", postman: "From Postman" };
 const formatLabel = (c: { format: string; spec_version: string | null }) =>
@@ -27,7 +28,7 @@ export function ContractsPage() {
   const add = <Button variant="primary" icon="plus" onClick={() => setAdding(true)}>Add contract</Button>;
   return (
     <>
-      <PageHeader title="Contracts" subtitle="Test an API against its contract: the Contract Analyst agent writes test cases for you to review, the team builds and checks them, and you choose where they go in Postman." actions={add} />
+      <PageHeader title="Contracts" help="Test an API against its contract: the Contract Analyst agent writes test cases for you to review, the team builds and checks them, and you choose where they go in Postman." actions={add} />
       <ErrorNote error={q.error} />
       {q.isPending ? <div className="flex justify-center py-20 text-muted"><Spinner size={24} /></div> : !q.data?.length ? (
         <Card><EmptyState icon="file" title="No contracts yet" action={add}>
@@ -253,7 +254,7 @@ export function ContractPage() {
         <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-5">
           <div className="lg:col-span-3">
             {c.format === "document" ? <DocumentCard c={c} /> : (
-              <Card title={<span>Endpoints <span className="font-normal text-muted">· {count} of {all.length} selected for testing{all.length - untested.length > 0 ? ` · ${all.length - untested.length} already have tests` : ""}</span></span>}
+              <Card title={<span className="flex flex-wrap items-center gap-x-1.5">Endpoints<InfoTip align="left" text="Tick a group to select it all, or click one endpoint and shift-click another to select everything between. Endpoints that already have tests are marked; only the others are selected at first." /><span className="font-normal text-muted">· {count} of {all.length} selected for testing{all.length - untested.length > 0 ? ` · ${all.length - untested.length} already have tests` : ""}</span></span>}
                 actions={<div className="flex flex-wrap gap-1">
                   {untested.length > 0 && untested.length < all.length && <Button size="sm" variant="ghost" icon="plus" onClick={() => setSelected(new Set(untested))}>Select untested ({untested.length})</Button>}
                   {gapsByEndpoint.size > 0 && <Button size="sm" variant={onlyGaps ? "secondary" : "ghost"} icon="alert" aria-pressed={onlyGaps} onClick={() => setOnlyGaps((v) => !v)}>With gaps ({gapsByEndpoint.size})</Button>}
@@ -261,7 +262,6 @@ export function ContractPage() {
                   <Button size="sm" variant="ghost" icon="x" disabled={noneShownOn} onClick={() => selectShown(false)}>{filter ? "Deselect shown" : "Deselect all"}</Button>
                 </div>}>
                 {all.length > 8 && <div className="px-4 pt-3"><input className={inputClass} aria-label="Filter endpoints" placeholder="Filter by path, summary or tag" value={filter} onChange={(e) => setFilter(e.target.value)} /></div>}
-                <p className="px-4 pt-2 text-xs text-muted">Tip: tick a group to select it all, or click one endpoint and shift-click another to select everything between.</p>
                 {groups.map(([g, eps]) => {
                   const on = eps.filter((e) => isOn(e.key)).length;
                   return (
@@ -278,8 +278,8 @@ export function ContractPage() {
                 })}
                 {shown.length === 0 && <p className="px-4 py-4 text-sm text-ink-2">{filter ? `No endpoint matches "${filter}"${onlyGaps ? " among those with gaps" : ""}.` : "No endpoint has an open gap."}</p>}
                 {count === 0 && <p className="border-t border-line px-4 py-3 text-sm text-ink-2">Select at least one endpoint to generate tests.</p>}
-                {untested.length === 0 && all.length > 0 && <p className="border-t border-line px-4 py-3 text-sm text-ink-2">Every endpoint already has tests. Generate again only to rebuild them; when the contract gains endpoints (upload a new version, or check for changes), they're selected here on their own.</p>}
-                {untested.length > 0 && untested.length < all.length && <p className="border-t border-line px-4 py-3 text-sm text-ink-2">Only the endpoints without tests are selected. When their tests pass, add them to your existing collection as a folder.</p>}
+                {untested.length === 0 && all.length > 0 && <p className="flex items-center gap-1.5 border-t border-line px-4 py-3 text-sm text-ink-2">Every endpoint has tests.<InfoTip align="left" text="Generate again only to rebuild them. When the contract gains endpoints (upload a new version, or check for changes), they are selected here on their own." /></p>}
+                {untested.length > 0 && untested.length < all.length && <p className="flex items-center gap-1.5 border-t border-line px-4 py-3 text-sm text-ink-2">Only untested endpoints are selected.<InfoTip align="left" text="When their tests pass, add them to your existing collection as a folder." /></p>}
               </Card>
             )}
           </div>
@@ -289,7 +289,7 @@ export function ContractPage() {
                 <ul className="divide-y divide-line">
                   {c.runs.map((r) => (
                     <li key={r.id}><Link to={`/runs/${r.id}`} className="flex items-center gap-3 px-4 py-2.5 text-sm hover:bg-raised">
-                      <StatusBadge status={r.status} /><span className="min-w-0 flex-1 truncate">#{r.id} on {r.environment_label}</span>
+                      <StatusDot color={(RUN_RESULT[r.status] ?? RUN_RESULT.error).color} /><span className="min-w-0 flex-1 truncate"><span className="tabular text-muted">#{r.id}</span> {r.environment_label}</span><ResultPill status={r.status} failed={null} />
                       <span className="text-xs text-muted">{r.cost_usd != null ? `${money(r.cost_usd)} · ` : ""}{relativeTime(r.created_at)}</span>
                     </Link></li>
                   ))}

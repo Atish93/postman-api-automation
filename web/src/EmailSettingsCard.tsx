@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api.ts";
-import { Button, Card, ErrorNote, Field, Icon, inputClass, useToast } from "./ui.tsx";
+import { Button, Card, ErrorNote, Field, Icon, inputClass, useToast, InfoTip } from "./ui.tsx";
 
 export function EmailSettingsCard() {
   const qc = useQueryClient();
@@ -30,14 +30,13 @@ export function EmailSettingsCard() {
   const gmail = () => setF({ ...f, host: "smtp.gmail.com", port: 465, secure: true });
 
   return (
-    <Card title="Email" actions={<button className="text-xs text-accent hover:underline" onClick={gmail}>Use Gmail settings</button>}>
+    <Card title={<span className="flex items-center gap-2">Email<InfoTip align="left" text="The mail server that sends run reports. For Gmail, use an app password (Google account → Security → App passwords; needs 2-step verification), not your normal password." /></span>} actions={<button className="text-xs text-accent hover:underline" onClick={gmail}>Use Gmail settings</button>}>
       <form className="space-y-4 p-4" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
-        <p className="text-sm text-ink-2">The mail server that sends run reports. For Gmail, use an <a className="text-accent hover:underline" href="https://myaccount.google.com/apppasswords" target="_blank" rel="noreferrer">app password</a> (needs 2-step verification), not your normal password.</p>
         <div className="grid gap-4 sm:grid-cols-[1fr_7rem]">
           <Field label="SMTP server"><input className={`${inputClass} font-mono`} required value={f.host} onChange={set("host")} placeholder="smtp.gmail.com" /></Field>
           <Field label="Port"><input className={`${inputClass} font-mono`} required type="number" value={f.port} onChange={set("port")} /></Field>
         </div>
-        <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="accent-[var(--accent)]" checked={f.secure} onChange={(e) => setF({ ...f, secure: e.target.checked })} />Use SSL (port 465). Leave off for port 587, which upgrades to TLS by itself.</label>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="accent-[var(--accent)]" checked={f.secure} onChange={(e) => setF({ ...f, secure: e.target.checked })} />Use SSL (port 465)<InfoTip align="left" text="Leave off for port 587, which upgrades to TLS by itself." /></label>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Username"><input className={inputClass} value={f.user} onChange={set("user")} placeholder="you@gmail.com" autoComplete="off" /></Field>
           <Field label="Password" hint={q.data?.has_password ? "Saved. Leave empty to keep it." : "For Gmail: the 16-character app password."}>
