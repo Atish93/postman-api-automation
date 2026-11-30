@@ -74,6 +74,7 @@ export type Diagnosis = { request: string; assertion: string; category: string; 
 // One line per failure, on the run.
 export type IssueSummary = {
   collection: number; request: string; case_id: string | null; category: IssueCategory; state: "failing" | "passing_now";
+  new_in_known_bug?: boolean; // a KNOWN BUG request failing a check its recorded evidence doesn't cover
   confidence: string | null; summary: string; status: number | null;
 };
 export type Header = { key: string; value: string };
@@ -90,7 +91,7 @@ export type ContractGap = { key: string; text: string; endpoints: string[]; not_
 export type IssueDetail = {
   run: { id: number; kind: "plain" | "ai"; ai_mode: string | null; status: RunStatus; collection_name: string; environment_label: string; contract_id: number | null; created_at: string; plain: boolean };
   issue: {
-    request: string; case_id: string | null; state: "failing" | "passing_now"; category: IssueCategory; confidence: string | null;
+    request: string; case_id: string | null; state: "failing" | "passing_now"; category: IssueCategory; confidence: string | null; new_in_known_bug?: boolean;
     exchange: Exchange | null; failed_assertions: { assertion: string; error: string }[]; test_script: string; prerequest_script: string;
     probes: Probe[]; diagnoses: Diagnosis[]; changes: string[];
   };

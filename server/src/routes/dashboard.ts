@@ -2,6 +2,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { DB } from "../db.ts";
+import { KNOWN_BUG, collectionOfRun, descriptionsOf, isRecorded } from "../knownBugs.ts";
 
 // Run statuses grouped the way the dashboard shows them.
 const GROUP: Record<string, string> = {
@@ -27,22 +28,28 @@ export function failingRequests(resultJson: string | null): string[] {
 // A run's failed checks, split the way the dashboard shows them: in KNOWN BUG requests, or new. They add up to the
 // run's own "failed checks" (for AI runs that includes a request's server error with no failing check of its own,
 // as the agents count it). server_errors: requests that got a 5xx or no response.
-export function checkCounts(resultJson: string | null) {
+// Known bugs strictly (knownBugs.ts): a failing check counts as "in known bugs" only if its KNOWN BUG request
+// records it; collectionOf gives each collection of the run (without it, only names are checked).
+export function checkCounts(resultJson: string | null, collectionOf?: (i: number) => any | null) {
   const out = { known_bug: 0, new: 0, server_errors: 0 };
   if (!resultJson) return out;
   const r = JSON.parse(resultJson);
-  const add = (request: string, n: number) => { if (request.startsWith("KNOWN BUG - ")) out.known_bug += n; else out.new += n; };
+  const known = (descriptions: Map<string, string> | null, f: { request: string; assertion: string }) =>
+    descriptions ? isRecorded(descriptions, f) : f.request.startsWith(KNOWN_BUG);
+  const descriptionsAt = (i: number) => { const c = collectionOf?.(i); return c ? descriptionsOf(c) : null; };
   if (Array.isArray(r.executions)) {
+    const d = descriptionsAt(0);
     for (const e of r.executions) {
       if (!!e.error || (e.status ?? 0) >= 500) out.server_errors++;
-      add(e.request, (e.assertions ?? []).filter((a: any) => a.error).length);
+      for (const a of (e.assertions ?? []).filter((a: any) => a.error)) known(d, { request: e.request, assertion: a.name }) ? out.known_bug++ : out.new++;
     }
     return out;
   }
-  for (const c of r.collections ?? []) {
-    for (const f of c.failures ?? []) add(f.request, 1);
+  (r.collections ?? []).forEach((c: any, i: number) => {
+    const d = descriptionsAt(i);
+    for (const f of c.failures ?? []) known(d, f) ? out.known_bug++ : out.new++;
     out.server_errors += (c.executions ?? []).filter((e: any) => !!e.error || (e.status ?? 0) >= 500).length;
-  }
+  });
   return out;
 }
 
@@ -56,7 +63,7 @@ export function dashboardRoutes(app: FastifyInstance, db: DB) {
     // Finished runs only (cancelled ones don't count towards pass rates), far enough back for the
     // chart and for last week's figures, whichever reaches further.
     const twoWeeksAgo = day(new Date(today.getTime() - 13 * 86_400_000).toISOString());
-    const runs = db.prepare(`SELECT id, status, kind, cost_usd, finished_at, result_json FROM runs
+    const runs = db.prepare(`SELECT id, status, kind, cost_usd, finished_at, result_json, collection_id FROM runs
       WHERE finished_at IS NOT NULL AND status != 'cancelled' AND finished_at >= ?`).all(twoWeeksAgo < sinceDay ? twoWeeksAgo : sinceDay) as any[];
 
     // Runs per day, by outcome, with every day present (zeros included) so the chart has no gaps.
@@ -67,7 +74,18 @@ export function dashboardRoutes(app: FastifyInstance, db: DB) {
         checks_known_bug: 0, checks_new: 0, server_errors: 0 };
     });
     const byDay = new Map(daily.map((d) => [d.date, d]));
-    for (const r of runs) r.checks = checkCounts(r.result_json);
+    // The dashboard's copy of each collection, read once (runs keep their own copy when they have one).
+    const cache = new Map<number, any>();
+    for (const r of runs) {
+      const result = r.result_json ? JSON.parse(r.result_json) : null;
+      r.checks = checkCounts(r.result_json, (i) => {
+        const kept = result?.collections?.[i]?.collection ?? (i === 0 ? result?.contract?.collection : null);
+        if (kept?.item) return kept;
+        if (!r.collection_id) return null;
+        if (!cache.has(r.collection_id)) cache.set(r.collection_id, collectionOfRun(db, { collection_id: r.collection_id }, null));
+        return cache.get(r.collection_id);
+      });
+    }
     for (const r of runs) {
       const d = byDay.get(day(r.finished_at));
       if (!d) continue;

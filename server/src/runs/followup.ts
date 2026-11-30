@@ -6,7 +6,7 @@
 // Each is recorded in issue_actions; the debug page shows them, newest first.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { now, type DB } from "../db.ts";
+import { getSetting, now, setSetting, type DB } from "../db.ts";
 import { HttpError } from "../errors.ts";
 import { postman } from "../postman.ts";
 import { importFromPostman } from "../collections.ts";
@@ -14,7 +14,8 @@ import { audit } from "../audit.ts";
 import { baseName, collectionsOf, issueDetail, runCollection } from "../debug.ts";
 import { loadEnvironment, networkReason, type RunEnvironment } from "./environment.ts";
 import { runsDir, spawnAgent, writeContractFile } from "./ai.ts";
-import { statusFromFailures, FINISHED, type RunManager, type RunRow } from "./manager.ts";
+import { FINISHED, type RunManager, type RunRow } from "./manager.ts";
+import { failuresOf, runStatusFrom } from "../knownBugs.ts";
 
 const KNOWN_BUG = "KNOWN BUG - ";
 const HIDDEN = "••••••";
@@ -151,10 +152,23 @@ export async function markKnownBug(db: DB, runId: number, ref: Ref, evidence: st
   if (d.can.known_bug) throw new HttpError(409, d.can.known_bug);
   const result = JSON.parse(run.result_json);
   const old = d.issue.request, renamed = KNOWN_BUG + baseName(old);
-  const lines = (d.issue.failed_assertions.length ? d.issue.failed_assertions : [{ assertion: "(this request)" }]).map((a: any) => `- ${a.assertion}: ${evidence}`).join("\n");
+  // Every check the request failed in this run (a server error with no failing check of its own included), each
+  // recorded as "- <check>: <evidence>": that's what makes the same failure a known bug next time.
+  const checks = [...new Set([
+    ...failuresOf(result, Array.isArray(result.executions) ? undefined : ref.collection).filter((f) => f.request === old).map((f) => f.assertion),
+    ...d.issue.failed_assertions.map((a: any) => a.assertion),
+  ])];
+  if (!checks.length) checks.push("(this request)");
   const describe = (item: any) => {
+    const desc = item.request?.description;
+    const text = typeof desc === "string" ? desc : desc?.content ?? "";
+    const missing = checks.filter((c) => !text.includes(`- ${c}:`));
+    const lines = missing.map((c) => `- ${c}: ${evidence}`).join("\n");
+    // Not marked yet: rename it and start its evidence. Already a known bug failing in a new way: add only the new checks.
+    const next = old.startsWith(KNOWN_BUG) ? `${text}\n${lines}`.trim()
+      : `${text}\n\nThis request currently fails because of an API bug (marked on the dashboard):\n${lines}`.trim();
     item.name = renamed;
-    if (item.request) item.request.description = `${item.request.description ?? ""}\n\nThis request currently fails because of an API bug (marked on the dashboard):\n${lines}`.trim();
+    if (item.request) item.request.description = typeof desc === "object" && desc ? { ...desc, content: next } : next;
   };
   const findIn = (items: any[] = []): any => {
     for (const it of items) {
@@ -197,10 +211,11 @@ export async function markKnownBug(db: DB, runId: number, ref: Ref, evidence: st
     c.known_bugs = [...new Set([...(c.known_bugs ?? []), renamed])];
   }
   for (const x of result.executions ?? []) x.request = rename(x.request); // plain runs
-  const { status, message } = statusAfterMarking(run, result);
+  const { status, message } = statusAfterMarking(db, run, result);
   db.prepare("UPDATE runs SET result_json = ?, status = ?, message = ? WHERE id = ?").run(JSON.stringify(result), status, message, run.id);
-  const id = record(db, run.id, { ...ref, request: renamed }, "known_bug", "done", { evidence }, { renamed, where, status_before: run.status, status_after: status });
-  audit(db, { actor: "admin", ip, action: "run.known_bug", summary: `Marked "${baseName(old)}" as a known bug (run #${run.id}, ${where})`, details: { run_id: run.id, request: renamed } });
+  const id = record(db, run.id, { ...ref, request: renamed }, "known_bug", "done", { evidence, checks }, { renamed, where, status_before: run.status, status_after: status, added_to_existing: old.startsWith(KNOWN_BUG) });
+  audit(db, { actor: "admin", ip, action: "run.known_bug",
+    summary: `${old.startsWith(KNOWN_BUG) ? "Recorded new evidence for known bug" : "Marked as a known bug:"} "${baseName(old)}" (run #${run.id}, ${where})`, details: { run_id: run.id, request: renamed, checks } });
   return { id, request: renamed, where, status };
 }
 
@@ -209,14 +224,14 @@ export async function markKnownBug(db: DB, runId: number, ref: Ref, evidence: st
 // once a person has marked every failure, nothing is left unexplained. A run that stopped for server problems,
 // an error or a cancel didn't finish its collection, so it stays as it was.
 const SETTLES = ["failed", "passed_with_known_bugs", "circuit_breaker"];
-function statusAfterMarking(run: any, result: any): { status: string; message: string | null } {
+function statusAfterMarking(db: DB, run: any, result: any): { status: string; message: string | null } {
   if (!SETTLES.includes(run.status)) return { status: run.status, message: run.message ?? null };
-  const failing = [...new Set(collectionsOf(result).flatMap((c) => (c.failures ?? []).map((f: any) => f.request)))] as string[];
-  const status = statusFromFailures(failing);
-  if (run.status === "circuit_breaker" && status !== "passed_with_known_bugs") return { status: run.status, message: run.message ?? null };
+  // Strictly: every failing check must be recorded in its KNOWN BUG request's description.
+  const strict = runStatusFrom(db, run, result);
+  if (run.status === "circuit_breaker" && strict.status !== "passed_with_known_bugs") return { status: run.status, message: run.message ?? null };
   return {
-    status,
-    message: run.status === "circuit_breaker" ? "The circuit breaker stopped the agents early; every failure has since been marked as a known bug." : run.message ?? null,
+    status: strict.status,
+    message: run.status === "circuit_breaker" ? "The circuit breaker stopped the agents early; every failure has since been marked as a known bug." : strict.message,
   };
 }
 
@@ -225,9 +240,22 @@ export function settleMarkedRuns(db: DB) {
   const rows = db.prepare(`SELECT * FROM runs WHERE status = 'circuit_breaker' AND result_json IS NOT NULL
     AND id IN (SELECT run_id FROM issue_actions WHERE kind = 'known_bug' AND status = 'done')`).all() as any[];
   for (const run of rows) {
-    const { status, message } = statusAfterMarking(run, JSON.parse(run.result_json));
+    const { status, message } = statusAfterMarking(db, run, JSON.parse(run.result_json));
     if (status !== run.status) db.prepare("UPDATE runs SET status = ?, message = ? WHERE id = ?").run(status, message, run.id);
   }
+}
+
+// Once, when the strict rule arrives: runs stored as "passed with known bugs" whose known bugs failed in a new way
+// (a check their description doesn't record) become "failed", with a message saying which. Recorded in settings,
+// so it runs only once and runs changed by hand later aren't touched again.
+export function applyStrictKnownBugs(db: DB) {
+  if (getSetting(db, "strict_known_bugs_applied")) return;
+  const rows = db.prepare("SELECT * FROM runs WHERE status = 'passed_with_known_bugs' AND result_json IS NOT NULL").all() as any[];
+  for (const run of rows) {
+    const strict = runStatusFrom(db, run, JSON.parse(run.result_json));
+    if (strict.status === "failed") db.prepare("UPDATE runs SET status = 'failed', message = ? WHERE id = ?").run(strict.message ?? "A known bug failed in a new way.", run.id);
+  }
+  setSetting(db, "strict_known_bugs_applied", now());
 }
 
 // ---- Apply a fix and re-run: a new run, queued like any other ----

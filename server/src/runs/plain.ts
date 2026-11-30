@@ -2,7 +2,7 @@
 import newman from "newman";
 import type { DB } from "../db.ts";
 import type { RunOutcome, RunRow } from "./manager.ts";
-import { statusFromFailures } from "./manager.ts";
+import { failuresOf, newWayMessage, strictStatus } from "../knownBugs.ts";
 import { healthCheck, loadEnvironment, serverIssueMessage } from "./environment.ts";
 import { parseDataFile } from "../datafiles.ts";
 
@@ -71,9 +71,13 @@ export async function runPlain(db: DB, run: RunRow, emit: Emit): Promise<RunOutc
   const serverErrors = results.filter((r: any) => (r.status ?? 0) >= 500 || r.error).length;
   const outage = serverErrors >= Math.max(Math.min(OUTAGE_MIN_REQUESTS, results.length), Math.ceil((results.length * OUTAGE_PERCENT) / 100));
 
+  // Known bugs strictly: a KNOWN BUG request failing a check its description doesn't record is a new failure.
+  const failures = failuresOf({ executions: results });
+  const strict = strictStatus(failures, JSON.parse(row.json));
   const outcome: RunOutcome = {
-    status: outage ? "server_issue" : statusFromFailures(failing.map((r: any) => r.request)),
-    message: outage ? `${serverIssueMessage(env.label)}. ${serverErrors} of ${results.length} requests got server errors.` : null,
+    status: outage ? "server_issue" : strict.status,
+    message: outage ? `${serverIssueMessage(env.label)}. ${serverErrors} of ${results.length} requests got server errors.`
+      : newWayMessage(strict.newInKnownBugs, strict.status === "failed" && failures.every((f) => f.request.startsWith("KNOWN BUG - "))),
     requests: summary.run.stats.requests.total,
     assertions: summary.run.stats.assertions.total,
     failed_assertions: failedAssertions,

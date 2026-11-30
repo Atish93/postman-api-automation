@@ -166,7 +166,7 @@ test("plain runs: their failures get debug pages, and can be marked as known bug
   const after = (await issue(run.id, "02 Items")).body; // the old name still finds it
   assert.equal(after.issue.request, "KNOWN BUG - 02 Items");
   assert.equal(after.issue.category, "known_bug");
-  assert.equal(after.can.known_bug, "It's already a known bug.");
+  assert.equal(after.can.known_bug, "It's already a known bug, and every failing check is recorded.");
 });
 
 test("mark as known bug on a collection from Postman changes it in Postman", async () => {
@@ -217,6 +217,9 @@ test("a run the circuit breaker stopped: once every failure is a known bug, it c
 test("runs marked before that rule are settled when the server starts", async () => {
   const result = aiResult(api.url) as any;
   result.collections[0].failures[0].request = `KNOWN BUG - ${WRONG}`;
+  // Marked with its evidence, as "Mark as known bug" writes it.
+  Object.assign(result.collections[0].collection.item[1], { name: `KNOWN BUG - ${WRONG}` });
+  result.collections[0].collection.item[1].request.description = "This request currently fails because of an API bug (marked on the dashboard):\n- Status is 201: answers 200.";
   const run = Number(db.prepare("INSERT INTO runs (collection_name, environment_id, environment_label, kind, ai_mode, status, result_json, created_at) VALUES ('Contract: c', ?, 'Test', 'ai', 'contract', 'circuit_breaker', ?, ?)")
     .run(envId, JSON.stringify(result), "2026-11-24T10:00:00Z").lastInsertRowid);
   const untouched = Number(db.prepare("INSERT INTO runs (collection_name, environment_id, environment_label, kind, ai_mode, status, result_json, created_at) VALUES ('Contract: c', ?, 'Test', 'ai', 'contract', 'circuit_breaker', ?, ?)")
@@ -269,4 +272,54 @@ test("a Claude API key saved in settings pays for AI runs, and is never shown ag
   const removed = await call("PUT", "/api/settings/claude", { api_key: null });
   assert.equal(removed.body.claude.key_hint, null);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE action LIKE 'settings.claude_key_%'").get().n, 2);
+});
+
+test("a known bug failing in a new way is a new failure until its new check is recorded", async () => {
+  const result = aiResult(api.url) as any;
+  const kb = `KNOWN BUG - ${WRONG}`;
+  const c = result.collections[0];
+  // Recorded for "Status is 201"; now it also fails a server-error check it doesn't record.
+  c.collection.item[1].name = kb;
+  c.collection.item[1].request.description = "This request currently fails because of an API bug:\n- Status is 201: answers 200.";
+  c.failures = [{ request: kb, assertion: "Status is 201", error: "expected 200 to equal 201" }, { request: kb, assertion: "Server responded without error", error: "status 500" }];
+  for (const k of ["executions", "issues"]) for (const x of c[k]) if (x.request === WRONG) x.request = kb;
+  const run = Number(db.prepare("INSERT INTO runs (collection_name, environment_id, environment_label, kind, ai_mode, status, result_json, created_at) VALUES ('x', ?, 'Test', 'ai', 'regression', 'failed', ?, ?)")
+    .run(envId, JSON.stringify(result), "2026-11-30T10:00:00Z").lastInsertRowid);
+
+  const summary = (await call("GET", `/api/runs/${run}`)).body.result.issues.find((i: any) => i.request === kb);
+  assert.equal(summary.category, "unexplained");
+  assert.equal(summary.new_in_known_bug, true);
+  const d = (await issue(run, kb)).body;
+  assert.equal(d.can.known_bug, null, "it can be marked again, to record the new check");
+
+  const m = await call("POST", `/api/runs/${run}/issue/known-bug`, { request: kb, evidence: "Same bug: it crashes instead of answering 201." });
+  assert.equal(m.status, 200, JSON.stringify(m.body));
+  assert.equal(m.body.request, kb, "not renamed twice");
+  assert.equal(m.body.status, "passed_with_known_bugs");
+  const kept = JSON.parse(db.prepare("SELECT result_json FROM runs WHERE id = ?").get(run).result_json).collections[0].collection.item[1];
+  assert.equal(kept.name, kb);
+  assert.match(kept.request.description, /- Status is 201: answers 200\.\n- Server responded without error: Same bug/, "only the new check is added");
+  assert.equal(kept.request.description.match(/- Status is 201:/g).length, 1);
+  const again = (await issue(run, kb)).body;
+  assert.equal(again.issue.category, "known_bug");
+  assert.equal(again.actions[0].output.added_to_existing, true);
+});
+
+test("once, when the strict rule arrives, stored runs whose known bugs failed in a new way become failed", async () => {
+  const { applyStrictKnownBugs } = await import("../src/runs/followup.ts");
+  const result = aiResult(api.url) as any;
+  const kb = `KNOWN BUG - ${WRONG}`;
+  result.collections[0].collection.item[1].name = kb; // no evidence recorded at all
+  result.collections[0].failures[0].request = kb;
+  const ins = db.prepare("INSERT INTO runs (collection_name, environment_id, environment_label, kind, ai_mode, status, result_json, created_at) VALUES ('x', ?, 'Test', 'ai', 'regression', 'passed_with_known_bugs', ?, ?)");
+  const before = Number(ins.run(envId, JSON.stringify(result), "2026-11-30T10:00:00Z").lastInsertRowid);
+  db.prepare("DELETE FROM settings WHERE key = 'strict_known_bugs_applied'").run();
+  applyStrictKnownBugs(db);
+  const row = db.prepare("SELECT status, message FROM runs WHERE id = ?").get(before);
+  assert.equal(row.status, "failed");
+  assert.match(row.message, /failed in a new way/);
+  // Only once: a run stored later isn't changed by it again.
+  const later = Number(ins.run(envId, JSON.stringify(result), "2026-11-30T10:00:00Z").lastInsertRowid);
+  applyStrictKnownBugs(db);
+  assert.equal(db.prepare("SELECT status FROM runs WHERE id = ?").get(later).status, "passed_with_known_bugs");
 });

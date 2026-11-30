@@ -135,6 +135,7 @@ export function AgentReportCard({ run, issues, multi, onOpenReport, className, p
                   {i.case_id && <span className="font-mono text-xs text-muted">{i.case_id}</span>}
                   <span className="font-medium">{i.request.replace(/^KNOWN BUG - /, "").replace(/^TC\d+\s+/, "")}</span>
                   <CategoryChip category={i.category} />
+                  {i.new_in_known_bug && <span className="rounded-full px-2 py-0.5 text-xs font-medium text-warning" style={{ background: "color-mix(in srgb, var(--status-warning) 14%, transparent)" }} title="A known bug that failed a check its recorded evidence doesn't cover">Known bug, new failure</span>}
                   {i.confidence && <span className="text-xs text-muted">{i.confidence} confidence</span>}
                   {multi && <span className="text-xs text-muted">· {multi[i.collection]}</span>}
                 </div>

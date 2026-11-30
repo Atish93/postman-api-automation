@@ -239,13 +239,16 @@ export async function checkServerHealth(): Promise<string | null> {
 // Splits the last run's failures: repeats of a recorded known bug need no investigation.
 // A failure counts as a repeat only if it is in a KNOWN BUG request AND it is the same
 // assertion recorded in that request's description when it was marked.
+// A known-bug repeat: a failure in a KNOWN BUG request whose check is recorded in that request's description.
+// The dashboard uses the same rule (server/src/knownBugs.ts).
+function isRepeat(f: Failure) {
+  if (!f.request.startsWith(KNOWN_BUG_PREFIX)) return false;
+  const d = findRequest(f.request)?.request?.description;
+  return (typeof d === "string" ? d : d?.content ?? "").includes(`- ${f.assertion}:`);
+}
+
 function triage() {
   const requests = requestsOf(state.collection?.item);
-  const isRepeat = (f: Failure) => {
-    if (!f.request.startsWith(KNOWN_BUG_PREFIX)) return false;
-    const desc = requests.find((r) => r.name === f.request)?.request?.description ?? "";
-    return desc.includes(`- ${f.assertion}:`);
-  };
   const failures = state.lastRun?.failures ?? [];
   const failing = new Set(failures.map((f) => f.request));
   const needs = failures.filter((f) => !isRepeat(f));
@@ -283,8 +286,9 @@ export function canShip(): string | null {
   if (!state.collection || !state.lastRun) return "no collection has been run yet";
   if (state.dirty) return "the collection changed since its last run; run it again first";
   if (breakerTripped()) return "the circuit breaker has tripped";
-  const unexplained = state.lastRun.failures.filter((f) => !f.request.startsWith(KNOWN_BUG_PREFIX));
-  if (unexplained.length) return `${unexplained.length} failed assertions are not marked as known API bugs`;
+  // Only failures recorded as known bugs may remain: a known bug that fails in a new way needs its evidence too.
+  const unexplained = state.lastRun.failures.filter((f) => !isRepeat(f));
+  if (unexplained.length) return `${unexplained.length} failed assertions are not recorded as known API bugs`;
   return null;
 }
 

@@ -225,3 +225,14 @@ test("the dashboard counts failed checks of runs that passed with known bugs, sp
   assert.equal(after.this_week.known_bug_runs - before.this_week.known_bug_runs, 1);
   assert.equal(after.this_week.failed_checks.known_bug - before.this_week.failed_checks.known_bug, 3);
 });
+
+test("the dashboard counts a known bug's unrecorded check as a new failure", async () => {
+  const before = (await call("GET", "/api/dashboard?days=7")).body.daily.at(-1);
+  const t = new Date().toISOString();
+  const collection = { info: { name: "c" }, item: [{ name: "KNOWN BUG - TC01 a", request: { method: "GET", url: "x", description: "API bug:\n- x: recorded." } }] };
+  const ai = { collections: [{ collection, failures: [{ request: "KNOWN BUG - TC01 a", assertion: "x", error: "e" }, { request: "KNOWN BUG - TC01 a", assertion: "y", error: "e" }] }] };
+  db.prepare("INSERT INTO runs (collection_name, environment_label, kind, ai_mode, status, result_json, created_at, finished_at) VALUES ('d', 'Pets', 'ai', 'regression', 'failed', ?, ?, ?)").run(JSON.stringify(ai), t, t);
+  const after = (await call("GET", "/api/dashboard?days=7")).body.daily.at(-1);
+  assert.equal(after.checks_known_bug - before.checks_known_bug, 1, "x is recorded");
+  assert.equal(after.checks_new - before.checks_new, 1, "y isn't");
+});
