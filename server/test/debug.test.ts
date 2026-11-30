@@ -236,3 +236,25 @@ test("the dashboard counts a known bug's unrecorded check as a new failure", asy
   assert.equal(after.checks_known_bug - before.checks_known_bug, 1, "x is recorded");
   assert.equal(after.checks_new - before.checks_new, 1, "y isn't");
 });
+
+test("dashboard: a period and the one before, an environment filter, the health answer and the to-do list", async () => {
+  const d = (await call("GET", "/api/dashboard?days=14")).body;
+  assert.equal(d.days, 14);
+  assert.equal(d.daily.length, 14);
+  assert.ok("cost_usd" in d.daily[0]);
+  assert.ok(d.current && d.previous && d.this_week && d.last_week, "the selected period, and the 7-day figures older clients read");
+  assert.ok(["good", "attention", "none"].includes(d.health.status));
+  // Earlier tests stored failed runs, a contract run with open gaps: they need a person.
+  assert.equal(d.health.status, "attention");
+  assert.ok(d.todos.some((t: any) => t.kind === "failed_run" && t.link.startsWith("/runs/")), JSON.stringify(d.todos));
+  assert.ok(d.todos.some((t: any) => t.kind === "gaps" && t.link.includes("?gaps=")), JSON.stringify(d.todos));
+  assert.ok(d.todos.length <= 6);
+  // An environment with no runs: nothing counted, nothing to do from runs.
+  const env = db.prepare("INSERT INTO environments (name, label, base_url, health_path, created_at, updated_at) VALUES ('empty', 'Empty', 'http://x', '/', ?, ?)").run(new Date().toISOString(), new Date().toISOString()).lastInsertRowid;
+  const e = (await call("GET", `/api/dashboard?days=7&environment_id=${env}`)).body;
+  assert.equal(e.environment_id, Number(env));
+  assert.equal(e.current.runs, 0);
+  assert.equal(e.health.status, "none");
+  assert.equal(e.latest_runs.length, 0);
+  assert.ok(e.environments.some((x: any) => x.label === "Empty"));
+});

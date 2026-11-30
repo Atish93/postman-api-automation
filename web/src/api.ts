@@ -177,10 +177,16 @@ export type Dashboard = {
   daily: {
     date: string; passed: number; known_bugs: number; failed: number; server_issue: number; other: number; total: number; pass_rate: number | null;
     // Failed checks that day across all runs (a run that passed with known bugs still has failures), and server errors.
-    checks_known_bug: number; checks_new: number; server_errors: number;
+    checks_known_bug: number; checks_new: number; server_errors: number; cost_usd: number;
   }[];
+  // The selected period (days) and the one before it, and the filters used.
+  current: DashboardWindow; previous: DashboardWindow; environment_id: number | null;
+  environments: { id: number; label: string }[];
+  // The one answer, and what needs a person (each with one action).
+  health: { status: "good" | "attention" | "none"; message: string };
+  todos: { kind: "failed_run" | "stopped_run" | "ready" | "maybe_fixed" | "gaps"; title: string; detail: string; action: string; link: string; at: string | null }[];
   known_bugs: { request: string; collection: string; environment: string; run_id: number; seen_at: string }[];
-  latest_runs: { id: number; kind: "plain" | "ai"; ai_mode: "regression" | "build" | null; status: RunStatus; collection: string; environment: string; failed_assertions: number | null; cost_usd: number | null; created_at: string; finished_at: string | null }[];
+  latest_runs: { id: number; kind: "plain" | "ai"; ai_mode: "regression" | "build" | "contract" | null; status: RunStatus; collection: string; environment: string; failed_assertions: number | null; cost_usd: number | null; created_at: string; finished_at: string | null }[];
 };
 
 export type KnownBug = {
@@ -327,5 +333,5 @@ export const api = {
   setGapIntended: (id: number, key: string, intended: boolean) => request<{ key: string; intended: boolean }>("PUT", `/contracts/${id}/gaps/${key}`, { intended }),
   runPublications: (runId: number) => request<Publication[]>("GET", `/runs/${runId}/publications`),
 
-  dashboard: (days = 30) => request<Dashboard>("GET", `/dashboard?days=${days}`),
+  dashboard: (days = 30, environmentId?: number | null) => request<Dashboard>("GET", `/dashboard?days=${days}${environmentId ? `&environment_id=${environmentId}` : ""}`),
 };

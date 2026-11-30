@@ -244,3 +244,77 @@ export function PassRateChart({ daily }: { daily: Day[] }) {
     </ChartFrame>
   );
 }
+
+// The dashboard's one chart: runs per day by result, or failed checks per day. Short labels; the table view has it all.
+const RESULT_SERIES = {
+  runs: [
+    { key: "passed", label: "Passed", color: "var(--status-good)", icon: "check" },
+    { key: "known_bugs", label: "Known bugs only", color: "var(--status-warning)", icon: "bug" },
+    { key: "failed", label: "Failed", color: "var(--status-critical)", icon: "x" },
+    { key: "server_issue", label: "Server issue", color: "var(--status-serious)", icon: "plug" },
+    { key: "other", label: "Stopped", color: "var(--status-neutral)", icon: "alert" },
+  ],
+  checks: [
+    { key: "checks_known_bug", label: "In known bugs", color: "var(--status-warning)", icon: "bug" },
+    { key: "checks_new", label: "New", color: "var(--status-critical)", icon: "x" },
+  ],
+} as const;
+
+export function ResultsChart({ daily, mode }: { daily: Day[]; mode: "runs" | "checks" }) {
+  const series = RESULT_SERIES[mode] as readonly { key: keyof Day; label: string; color: string; icon: string }[];
+  const shown = series.filter((s) => mode === "checks" || daily.some((d) => (d[s.key] as number) > 0) || ["passed", "known_bugs", "failed"].includes(s.key as string));
+  const [asTable, setAsTable] = useState(false);
+  const any = daily.some((d) => (mode === "runs" ? d.total : d.checks_known_bug + d.checks_new) > 0);
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Legend items={[...shown]} />
+        <button className="text-xs text-accent hover:underline" onClick={() => setAsTable((v) => !v)}>{asTable ? "Show chart" : "Show table"}</button>
+      </div>
+      {asTable ? (
+        <div className="max-h-56 overflow-auto">
+          <table className="w-full text-xs">
+            <thead className="text-left text-muted"><tr><th className="py-1 font-medium">Day</th>{shown.map((s) => <th key={s.key as string} className="py-1 text-right font-medium">{s.label}</th>)}</tr></thead>
+            <tbody className="tabular">
+              {[...daily].reverse().filter((d) => d.total).map((d) => (
+                <tr key={d.date} className="border-t border-line"><td className="py-1">{shortDate(d.date)}</td>{shown.map((s) => <td key={s.key as string} className="py-1 text-right">{d[s.key] as number}</td>)}</tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : !any ? <p className="py-16 text-center text-sm text-ink-2">{mode === "runs" ? "No runs in this period." : "No failed checks in this period."}</p> : (
+        <div className="h-52">
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={daily} margin={{ top: 8, right: 8, bottom: 0, left: -12 }} barCategoryGap="22%" maxBarSize={24}>
+              <CartesianGrid vertical={false} stroke="var(--line)" />
+              <XAxis dataKey="date" tickFormatter={shortDate} tick={axisTick} axisLine={{ stroke: "var(--axis)" }} tickLine={false} interval="preserveStartEnd" minTickGap={24} />
+              <YAxis allowDecimals={false} tick={axisTick} axisLine={false} tickLine={false} width={40} />
+              <Tooltip
+                cursor={{ fill: "var(--line)", opacity: 0.5 }}
+                content={({ active, payload }) => {
+                  if (!active || !payload?.length) return null;
+                  const d = payload[0].payload as Day;
+                  const rows = shown.filter((s) => (d[s.key] as number) > 0);
+                  return (
+                    <TooltipBox>
+                      <div className="mb-1 font-medium">{shortDate(d.date)}</div>
+                      {!rows.length ? <div className="text-muted">{mode === "runs" ? "No runs" : "No failed checks"}</div> : rows.map((s) => (
+                        <div key={s.key as string} className="flex items-center gap-1.5">
+                          <span className="inline-block size-2 rounded-sm" style={{ background: s.color }} />
+                          <span className="text-ink-2">{s.label}</span>
+                          <span className="tabular ml-auto pl-3 font-medium">{d[s.key] as number}</span>
+                        </div>
+                      ))}
+                      {mode === "checks" && d.server_errors > 0 && <div className="mt-1 border-t border-line pt-1 text-ink-2">{d.server_errors} server error{d.server_errors === 1 ? "" : "s"}</div>}
+                    </TooltipBox>
+                  );
+                }}
+              />
+              {series.map((s) => <Bar key={s.key as string} dataKey={s.key as string} stackId={mode} fill={s.color} shape={<Segment order={series} />} isAnimationActive={false} />)}
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      )}
+    </div>
+  );
+}
