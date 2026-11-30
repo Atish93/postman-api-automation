@@ -58,7 +58,7 @@ export function DashboardPage() {
           <Chart d={d} />
           <ToDo d={d} />
         </div>
-        <div className="grid items-start gap-4 lg:grid-cols-2">
+        <div className="grid items-stretch gap-4 lg:grid-cols-2">
           <RecentRuns d={d} />
           <KnownBugs d={d} />
         </div>
@@ -176,13 +176,18 @@ function ToDo({ d }: { d: Dashboard }) {
   );
 }
 
+// The two lists at the bottom are the same size, side by side: a fixed height on wide screens, the list scrolling
+// inside it when it's longer (on phones they stack and keep their natural height).
+const PANEL = "flex flex-col lg:h-[26rem]";
+const PANEL_LIST = "min-h-0 flex-1 divide-y divide-line overflow-y-auto";
+
 // ---- Recent runs: a dot, a name, one result (the same rows as the runs page) ----
 function RecentRuns({ d }: { d: Dashboard }) {
   return (
-    <Card title="Recent runs" actions={<Link to="/runs" className="text-sm text-accent hover:underline">All runs</Link>}>
+    <Card className={PANEL} title="Recent runs" actions={<Link to="/runs" className="text-sm text-accent hover:underline">All runs</Link>}>
       {d.latest_runs.length === 0 ? <p className="px-4 py-8 text-sm text-ink-2">No runs for this environment yet.</p> : (
-        <ul className="divide-y divide-line">
-          {d.latest_runs.slice(0, 6).map((r) => <li key={r.id}><RunRow r={r} /></li>)}
+        <ul className={PANEL_LIST}>
+          {d.latest_runs.map((r) => <li key={r.id}><RunRow r={r} /></li>)}
         </ul>
       )}
     </Card>
@@ -200,9 +205,9 @@ function KnownBugs({ d }: { d: Dashboard }) {
   const [open, setOpen] = useState<string | null>(groups[0] ? `${groups[0].name} · ${groups[0].environment}` : null);
   const max = groups[0]?.count ?? 1;
   return (
-    <Card title={<span>Known bugs <span className="font-normal text-muted">{d.known_bugs.length}</span></span>} actions={<Link to="/known-bugs" className="text-sm text-accent hover:underline">All known bugs</Link>}>
+    <Card className={PANEL} title={<span>Known bugs <span className="font-normal text-muted">{d.known_bugs.length}</span></span>} actions={<Link to="/known-bugs" className="text-sm text-accent hover:underline">All known bugs</Link>}>
       {groups.length === 0 ? <p className="px-4 py-8 text-sm text-ink-2">No known bugs are failing in the latest runs.</p> : (
-        <ul className="divide-y divide-line">
+        <ul className={PANEL_LIST}>
           {groups.map((g) => {
             const k = `${g.name} · ${g.environment}`, isOpen = open === k;
             const names = [...g.items];
