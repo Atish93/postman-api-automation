@@ -90,6 +90,7 @@ function DebugView({ d, collection }: { d: IssueDetail; collection: number }) {
           <div className="flex flex-wrap items-center gap-2 text-sm">
             {x && <code className="rounded bg-raised px-2 py-0.5 font-mono text-xs ring-1 ring-line"><span className="font-semibold" style={{ color: METHOD_COLOR[x.method] }}>{x.method}</span> {d.contract?.path ?? path}</code>}
             <CategoryChip category={issue.category} />
+            {issue.new_in_known_bug && <span className="rounded-full px-2 py-0.5 text-xs font-medium text-warning" style={{ background: "color-mix(in srgb, var(--status-warning) 14%, transparent)" }}>Known bug, new failure</span>}
             {issue.confidence && <span className="text-ink-2">{issue.confidence} confidence</span>}
             <span className="text-ink-2">· {failed.length} of {checks.length || failed.length} check{(checks.length || failed.length) === 1 ? "" : "s"} failed · {run.environment_label}</span>
             {issue.state === "passing_now" && <span className="text-good-ink">· passes now</span>}
@@ -430,7 +431,9 @@ function ActionBar({ d, refOf }: { d: IssueDetail; refOf: Ref }) {
       <Button icon="sparkle" busy={debugging} disabled={!!d.can.debug || debugging} title={d.can.debug ?? (debugging ? "The debugger is looking at it now" : "The debugger investigates this failure again")} onClick={() => setAsking(true)}>
         {debugging ? "The debugger is looking…" : "Ask the debugger again"}
       </Button>
-      <Button icon="bug" disabled={!!d.can.known_bug} title={d.can.known_bug ?? "Rename it KNOWN BUG, with the evidence"} onClick={() => setMarking(true)}>Mark as known bug</Button>
+      <Button icon="bug" disabled={!!d.can.known_bug} title={d.can.known_bug ?? (d.issue.new_in_known_bug ? "Record the new failing checks as evidence of the same bug" : "Rename it KNOWN BUG, with the evidence")} onClick={() => setMarking(true)}>
+        {d.issue.new_in_known_bug ? "Record as the same known bug" : "Mark as known bug"}
+      </Button>
       {asking && <AskDialog d={d} refOf={refOf} onClose={() => setAsking(false)} />}
       {marking && <KnownBugDialog d={d} refOf={refOf} onClose={() => setMarking(false)} />}
     </div>
@@ -469,23 +472,29 @@ function KnownBugDialog({ d, refOf, onClose }: { d: IssueDetail; refOf: Ref; onC
     mutationFn: () => api.markKnownBug(d.run.id, refOf, evidence.trim()),
     onSuccess: (r) => {
       refresh(d.run.id);
-      toast("ok", `Marked as a known bug in ${r.where}`);
+      toast("ok", d.issue.new_in_known_bug ? `Recorded the new evidence in ${r.where}` : `Marked as a known bug in ${r.where}`);
       onClose();
       navigate(issueHref(d.run.id, { collection: refOf.collection, request: r.request }), { replace: true });
     },
     onError: (e) => toast("error", e.message),
   });
   return (
-    <Modal open onClose={onClose} title="Mark as a known bug" wide
-      footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" icon="bug" busy={mark.isPending} disabled={evidence.trim().length < 5} onClick={() => mark.mutate()}>Mark as known bug</Button></>}>
+    <Modal open onClose={onClose} title={d.issue.new_in_known_bug ? "Record as the same known bug" : "Mark as a known bug"} wide
+      footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" icon="bug" busy={mark.isPending} disabled={evidence.trim().length < 5} onClick={() => mark.mutate()}>{d.issue.new_in_known_bug ? "Record the new evidence" : "Mark as known bug"}</Button></>}>
       <div className="space-y-3 text-sm">
-        <p>The request is renamed <code className="rounded bg-raised px-1 font-mono text-xs ring-1 ring-line">KNOWN BUG - {d.issue.request.replace(/^KNOWN BUG - /, "")}</code> in its collection,
-          {d.run.plain || d.run.ai_mode !== "contract" ? " (in Postman, for a collection from Postman)" : " the one you add to Postman,"} with this evidence in its description.
-          Later runs treat the same failure as a known bug instead of investigating it again.</p>
+        {d.issue.new_in_known_bug ? (
+          <p>This is already a known bug, but it failed a check its recorded evidence doesn't cover (for example a server error), so the run doesn't count it as known.
+            If it's the same API bug, the new failing checks are added to its description{d.run.plain || d.run.ai_mode !== "contract" ? " (in Postman, for a collection from Postman)" : ""} with this evidence, and later runs treat them as known too.
+            If it's a different problem, leave it and ask the debugger instead.</p>
+        ) : (
+          <p>The request is renamed <code className="rounded bg-raised px-1 font-mono text-xs ring-1 ring-line">KNOWN BUG - {d.issue.request.replace(/^KNOWN BUG - /, "")}</code> in its collection,
+            {d.run.plain || d.run.ai_mode !== "contract" ? " (in Postman, for a collection from Postman)" : " the one you add to Postman,"} with this evidence in its description.
+            Later runs treat the same failure as a known bug instead of investigating it again.</p>
+        )}
         {!d.issue.diagnoses.some((x) => x.category === "api_bug") && (
           <p className="flex gap-2 text-warn-ink"><Icon name="alert" className="mt-0.5 shrink-0" />The debugger hasn't shown this is an API bug. Only mark it if you're sure the API is wrong, not the test.</p>
         )}
-        <Field label="Why it's an API bug">
+        <Field label={d.issue.new_in_known_bug ? "Why this new failure is the same API bug" : "Why it's an API bug"}>
           <textarea className={inputClass} rows={4} maxLength={2000} value={evidence} onChange={(e) => setEvidence(e.target.value)} placeholder="What the API does, and what the documentation says it should do" />
         </Field>
       </div>
@@ -545,7 +554,7 @@ function ActionRow({ a }: { a: IssueAction }) {
     more = o.report && <p className="whitespace-pre-line text-sm text-ink-2">{o.report}</p>;
   } else if (a.kind === "known_bug") {
     icon = "bug";
-    text = <>Marked as a known bug in {o.where}{o.status_before !== o.status_after && <> · the run is now <strong>{String(o.status_after).replace(/_/g, " ")}</strong></>}</>;
+    text = <>{o.added_to_existing ? "Recorded new evidence for the known bug in" : "Marked as a known bug in"} {o.where}{o.status_before !== o.status_after && <> · the run is now <strong>{String(o.status_after).replace(/_/g, " ")}</strong></>}</>;
     more = <p className="text-sm text-ink-2">Evidence: {a.input?.evidence}</p>;
   } else if (a.kind === "fix") {
     icon = "play";

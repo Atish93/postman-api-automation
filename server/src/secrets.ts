@@ -61,8 +61,8 @@ export function decrypt(stored: string): string {
   }
 }
 
-// Secret settings (Postman API key, SMTP password).
-export const SECRET_SETTINGS = ["postman_api_key", "smtp_password"];
+// Secret settings (Postman API key, SMTP password, Claude API key).
+export const SECRET_SETTINGS = ["postman_api_key", "smtp_password", "anthropic_api_key"];
 export function getSecretSetting(db: DatabaseSync, name: string): string | null {
   const v = (db.prepare("SELECT value FROM settings WHERE key = ?").get(name) as any)?.value ?? null;
   return v === null ? null : decrypt(v);

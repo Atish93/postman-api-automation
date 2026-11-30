@@ -9,7 +9,7 @@ import { join } from "node:path";
 import type { DB } from "../db.ts";
 import { getSecretSetting } from "../secrets.ts";
 import type { RunOutcome, RunRow } from "./manager.ts";
-import { statusFromFailures } from "./manager.ts";
+import { runStatusFrom } from "../knownBugs.ts";
 import { loadEnvironment, type RunEnvironment as Environment } from "./environment.ts";
 import { importFromPostman } from "../collections.ts";
 import { fileURLToPath } from "node:url";
@@ -63,11 +63,14 @@ export function spawnAgent(db: DB, opts: { script: string; args: string[]; env: 
   const resultFile = join(opts.dir, "result.json");
   rmSync(resultFile, { force: true });
   const postmanKey = getSecretSetting(db, "postman_api_key");
+  // The Claude API key saved in settings: the run is billed to its Claude Platform account.
+  const claudeKey = getSecretSetting(db, "anthropic_api_key");
   const child = spawn("npx", ["tsx", opts.script, "--env", opts.env.name, ...opts.args], {
     cwd: agentDir(),
     env: {
       ...process.env,
       ...(postmanKey && { POSTMAN_API_KEY: postmanKey }),
+      ...(claudeKey && { ANTHROPIC_API_KEY: claudeKey }),
       QA_EVENTS: "1",
       QA_CONFIG: configFile,
       QA_RESULT_FILE: resultFile,
@@ -171,15 +174,16 @@ export function runAi(db: DB, run: RunRow, emit: Emit): AiHandle {
     }
     const cols: any[] = result?.collections ?? [];
     const sum = (k: string) => cols.reduce((n, c) => n + (c[k] ?? 0), 0);
-    const failing = [...new Set(cols.flatMap((c) => (c.failures ?? []).map((f: any) => f.request)))] as string[];
+    // Known bugs strictly, as the agents decide: a known bug failing a check it doesn't record is a new failure.
+    const strict = code === 0 && result ? runStatusFrom(db, run, result) : null;
     const status =
       code === 2 ? "server_issue"
       : code === 3 ? "circuit_breaker"
-      : code === 0 && result ? statusFromFailures(failing)
+      : strict ? strict.status
       : "error";
     return {
       status,
-      message: code === 2 ? result?.server_issue ?? "Facing server issues." : code === 3 ? "Circuit breaker tripped: too many requests failing at once." : status === "error" ? `The agent run ended with exit code ${code}.` : null,
+      message: code === 2 ? result?.server_issue ?? "Facing server issues." : code === 3 ? "Circuit breaker tripped: too many requests failing at once." : status === "error" ? `The agent run ended with exit code ${code}.` : strict?.message ?? null,
       requests: result ? sum("requests") : null,
       assertions: result ? sum("assertions") : null,
       failed_assertions: result ? sum("failed_assertions") : null,

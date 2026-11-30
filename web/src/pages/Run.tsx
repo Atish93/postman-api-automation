@@ -3,9 +3,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "react-router";
 import { api, type Execution, type Run, type RunEvent } from "../api.ts";
 import { CaseReview, PublishStatus } from "../ContractRun.tsx";
-import { AgentReportCard, ExecutionLogs, FullReportPanel, GapsCard, OutcomeBar, StatTiles, TestCasesCard, aiResultOf } from "../RunParts.tsx";
+import { AgentReportCard, ExecutionLogs, FullReportPanel, GapsCard, OutcomeBar, SectionCard, StatTiles, TestCasesCard, aiResultOf } from "../RunParts.tsx";
 import { dateTime, duration, money } from "../format.ts";
-import { Button, Card, ErrorNote, Icon, KindBadge, Modal, Spinner, StatusBadge, inputClass, useToast } from "../ui.tsx";
+import { Button, Card, ErrorNote, FilterPills, Icon, KindBadge, Modal, Spinner, StatusBadge, inputClass, useToast } from "../ui.tsx";
 import { relativeTime } from "../format.ts";
 
 // Email this run's report now: to the collection's recipients, or to addresses typed here.
@@ -139,6 +139,28 @@ function ApprovalCard({ run, request, answered }: { run: Run; request: RunEvent;
 }
 
 // ---------- Plain runs: one row per request ----------
+const failedRequest = (x: any) => !!x.error || (x.status ?? 0) >= 500 || (x.assertions ?? x.failed_assertions ?? []).some((a: any) => a.error);
+function PlainRequests({ items, going }: { items: any[]; going: boolean }) {
+  const [filter, setFilter] = useState<"all" | "failed" | "passed">("all");
+  const failed = items.filter(failedRequest).length;
+  const shown = items.filter((x) => filter === "all" || (filter === "failed") === failedRequest(x));
+  return (
+    <SectionCard icon="list" title={going ? <span className="flex items-center gap-2">Requests <Spinner size={12} /></span> : "Requests"} note={items.length ? `${items.length}` : undefined}
+      actions={!going && items.length > 0 && <FilterPills label="Filter requests" value={filter} onChange={setFilter}
+        options={[{ value: "all", label: "All", count: items.length }, { value: "failed", label: "Failed", count: failed }, { value: "passed", label: "Passed", count: items.length - failed }]} />}>
+      {items.length === 0 ? <p className="px-4 py-6 text-sm text-ink-2">{going ? "Waiting for the first request…" : "No requests ran."}</p>
+        : shown.length === 0 ? <p className="px-4 py-6 text-sm text-ink-2">None.</p> : (
+        <ul className="divide-y divide-line">{shown.map((e: any, i, all: any[]) => (
+          <Fragment key={i}>
+            {/* With a data file: a heading where each row's requests start, with how that row did. */}
+            {typeof e.iteration === "number" && e.iteration !== all[i - 1]?.iteration && <RowHeading row={e.iteration} items={items.filter((x) => x.iteration === e.iteration)} />}
+            <RequestRow e={e} />
+          </Fragment>
+        ))}</ul>
+      )}
+    </SectionCard>
+  );
+}
 function RowHeading({ row, items }: { row: number; items: any[] }) {
   const bad = items.filter((x) => x.error || (x.status ?? 0) >= 500 || (x.assertions ?? x.failed_assertions ?? []).some((a: any) => a.error)).length;
   return (
@@ -154,12 +176,13 @@ function RequestRow({ e }: { e: Execution | (RunEvent["data"] & { request: strin
   const failed: { name: string; error: string }[] = "assertions" in e && Array.isArray(e.assertions) ? e.assertions.filter((a: any) => a.error) : ((e as { failed_assertions?: { name: string; error: string }[] }).failed_assertions ?? []); // live records list only the failures
   const status = e.status as number | null;
   const tone = e.error || (status ?? 0) >= 500 ? "var(--status-serious)" : failed.length ? "var(--status-critical)" : "var(--status-good)";
-  const label = e.error ? "No response" : failed.length ? `${failed.length} failed` : "Passed";
+  // A server error is a failure even when the request's own tests passed.
+  const label = e.error ? "No response" : failed.length ? `${failed.length} failed` : (status ?? 0) >= 500 ? "Server error" : "Passed";
   return (
     <li>
       <button className="flex w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-raised" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
         <span className="flex w-24 shrink-0 items-center gap-1.5 text-xs">
-          <span style={{ color: tone }}><Icon name={e.error || failed.length ? (status && status >= 500 ? "plug" : "x") : "check"} size={13} /></span>
+          <span style={{ color: tone }}><Icon name={e.error || (status ?? 0) >= 500 ? "plug" : failed.length ? "x" : "check"} size={13} /></span>
           <span className="text-ink-2">{label}</span>
         </span>
         <span className="min-w-0 flex-1 truncate text-sm">{e.request}</span>
@@ -242,6 +265,7 @@ export function RunPage() {
         </div>
         <div className="flex flex-wrap gap-2">
           {going && (r.kind === "ai" || r.status === "queued") && <Button variant="danger" icon="ban" busy={cancel.isPending} onClick={() => cancel.mutate()}>Cancel run</Button>}
+          {!going && ai && <Button icon="columns" onClick={() => setReportOpen(true)}>Full report</Button>}
           {!going && <a href={api.reportUrl(r.id)} target="_blank" rel="noreferrer"><Button icon="list">Open report</Button></a>}
           {!going && <Button icon="upload" onClick={() => setEmailing(true)}>Email report</Button>}
         </div>
@@ -274,22 +298,13 @@ export function RunPage() {
 
         {r.kind === "plain" && !going && issues.length > 0 && <AgentReportCard run={r} issues={issues} multi={null} plain />}
         {r.kind === "plain" ? (
-          <Card title={going ? <span className="flex items-center gap-2">Requests <Spinner size={12} /></span> : "Requests"}>
-            {(executions ?? live).length === 0 ? <p className="px-4 py-6 text-sm text-ink-2">{going ? "Waiting for the first request…" : "No requests ran."}</p> : (
-              <ul className="divide-y divide-line">{(executions ?? live).map((e: any, i, all: any[]) => (
-                <Fragment key={i}>
-                  {/* With a data file: a heading where each row's requests start, with how that row did. */}
-                  {typeof e.iteration === "number" && e.iteration !== all[i - 1]?.iteration && <RowHeading row={e.iteration} items={all.filter((x) => x.iteration === e.iteration)} />}
-                  <RequestRow e={e} />
-                </Fragment>
-              ))}</ul>
-            )}
-          </Card>
+          <PlainRequests items={executions ?? live} going={going} />
         ) : (
           <>
-            {ai && (
-              <div className={`grid items-stretch gap-4 ${r.ai_mode === "contract" ? "lg:grid-cols-2" : ""}`}>
-                <AgentReportCard run={r} issues={issues} multi={ai.collections.length > 1 ? ai.collections.map((c) => c.name) : null} onOpenReport={() => setReportOpen(true)} />
+            {/* Failures to explain next to the contract's gaps; a run with none shows just the gaps. */}
+            {ai && (issues.length > 0 || r.ai_mode === "contract") && (
+              <div className={`grid items-stretch gap-4 ${r.ai_mode === "contract" && issues.length > 0 ? "lg:grid-cols-2" : ""}`}>
+                {issues.length > 0 && <AgentReportCard run={r} issues={issues} multi={ai.collections.length > 1 ? ai.collections.map((c) => c.name) : null} />}
                 {r.ai_mode === "contract" && <GapsCard run={r} />}
               </div>
             )}

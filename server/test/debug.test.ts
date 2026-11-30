@@ -177,3 +177,102 @@ test("contract gaps: endpoints found in plain sentences, and marking one as inte
   assert.equal(g.body.gaps.find((x: any) => x.key === status.key).intended, false);
   assert.equal((await call("PUT", `/api/contracts/${contractId}/gaps/not-a-key`, { intended: true })).status, 400);
 });
+
+test("the contract says which endpoints already have tests: from passed or published runs only", async () => {
+  let c = (await call("GET", `/api/contracts/${contractId}`)).body;
+  assert.deepEqual(c.coverage, {}, "failed runs don't count");
+  const plan = { collection_name: "x", cases: [{ id: "TC01", endpoint: "get /pet/{petId}", type: "positive", title: "t", expected: "200" }, { id: "TC02", endpoint: "POST /pet/{petId}/uploadImage", type: "negative", title: "t", expected: "400" }] };
+  const passed = insertRun("passed_with_known_bugs", { collections: [], contract: { name: "c", plan, collection: { item: [{}] } } }, "2026-11-24T09:00:00Z");
+  c = (await call("GET", `/api/contracts/${contractId}`)).body;
+  assert.deepEqual(c.coverage["GET /pet/{petId}"], { run_id: passed, published: false });
+  assert.ok(c.coverage["POST /pet/{petId}/uploadImage"]);
+  assert.equal(c.coverage["GET /pet/findByStatus"], undefined);
+  db.prepare("INSERT INTO contract_publications (contract_id, run_id, workspace_id, collection_uid, collection_name, requests, published_at) VALUES (?, ?, 'ws1', '1-x', 'x', 2, ?)").run(contractId, passed, "2026-11-24T09:05:00Z");
+  c = (await call("GET", `/api/contracts/${contractId}`)).body;
+  assert.equal(c.coverage["GET /pet/{petId}"].published, true);
+});
+
+test("a failure that passes by the end of the run is 'passes now'; a 5xx counts as failing in the history", async () => {
+  const r = result(true, true) as any;
+  r.collections[0].issues[1].state = "passing_now"; // FIND failed at first, then passed without a fix
+  r.collections[0].failures = r.collections[0].failures.filter((f: any) => f.request !== FIND);
+  r.collections[0].executions[0] = { ...r.collections[0].executions[0], passed: 1, failed: 0, status: 500 }; // UPLOAD: tests passed, but a 500
+  const id = insertRun("failed", r, "2026-11-24T12:00:00Z");
+  const run = (await call("GET", `/api/runs/${id}`)).body;
+  assert.equal(run.result.issues.find((i: any) => i.request === FIND).category, "passes_now");
+  const d = (await call("GET", `/api/runs/${id}/issue?request=${encodeURIComponent(UPLOAD)}`)).body;
+  assert.equal(d.history.at(-1).outcome, "failed");
+});
+
+test("the dashboard counts failed checks of runs that passed with known bugs, split from new ones", async () => {
+  const before = (await call("GET", "/api/dashboard?days=7")).body;
+  const t = new Date().toISOString();
+  const plain = { environment: { label: "Pets" }, executions: [
+    { request: "KNOWN BUG - TC01 a", status: 200, assertions: [{ name: "x", error: "boom" }, { name: "y", error: "boom" }] },
+    { request: "KNOWN BUG - TC02 b", status: 500, assertions: [{ name: "x", error: null }] }, // a 5xx with passing tests: a server error, no failed check
+    { request: "TC03 c", status: 200, assertions: [{ name: "x", error: "boom" }] },
+  ] };
+  const ai = { collections: [{ failures: [{ request: "KNOWN BUG - TC04 d", assertion: "x", error: "e" }, { request: "TC05 e", assertion: "Server responded without error", error: "status 500" }],
+    executions: [{ request: "TC05 e", status: 500, passed: 0, failed: 0 }] }] };
+  const ins = db.prepare("INSERT INTO runs (collection_name, environment_label, kind, ai_mode, status, result_json, created_at, finished_at) VALUES ('d', 'Pets', ?, ?, ?, ?, ?, ?)");
+  ins.run("plain", null, "passed_with_known_bugs", JSON.stringify(plain), t, t);
+  ins.run("ai", "regression", "failed", JSON.stringify(ai), t, t);
+  const after = (await call("GET", "/api/dashboard?days=7")).body;
+  const today = (x: any) => x.daily.at(-1);
+  assert.equal(today(after).checks_known_bug - today(before).checks_known_bug, 3);
+  assert.equal(today(after).checks_new - today(before).checks_new, 2);
+  assert.equal(today(after).server_errors - today(before).server_errors, 2);
+  assert.equal(after.this_week.known_bug_runs - before.this_week.known_bug_runs, 1);
+  assert.equal(after.this_week.failed_checks.known_bug - before.this_week.failed_checks.known_bug, 3);
+});
+
+test("the dashboard counts a known bug's unrecorded check as a new failure", async () => {
+  const before = (await call("GET", "/api/dashboard?days=7")).body.daily.at(-1);
+  const t = new Date().toISOString();
+  const collection = { info: { name: "c" }, item: [{ name: "KNOWN BUG - TC01 a", request: { method: "GET", url: "x", description: "API bug:\n- x: recorded." } }] };
+  const ai = { collections: [{ collection, failures: [{ request: "KNOWN BUG - TC01 a", assertion: "x", error: "e" }, { request: "KNOWN BUG - TC01 a", assertion: "y", error: "e" }] }] };
+  db.prepare("INSERT INTO runs (collection_name, environment_label, kind, ai_mode, status, result_json, created_at, finished_at) VALUES ('d', 'Pets', 'ai', 'regression', 'failed', ?, ?, ?)").run(JSON.stringify(ai), t, t);
+  const after = (await call("GET", "/api/dashboard?days=7")).body.daily.at(-1);
+  assert.equal(after.checks_known_bug - before.checks_known_bug, 1, "x is recorded");
+  assert.equal(after.checks_new - before.checks_new, 1, "y isn't");
+});
+
+test("dashboard: a period and the one before, an environment filter, the health answer and the to-do list", async () => {
+  const d = (await call("GET", "/api/dashboard?days=14")).body;
+  assert.equal(d.days, 14);
+  assert.equal(d.daily.length, 14);
+  assert.ok("cost_usd" in d.daily[0]);
+  assert.ok(d.current && d.previous && d.this_week && d.last_week, "the selected period, and the 7-day figures older clients read");
+  assert.ok(["good", "attention", "none"].includes(d.health.status));
+  // Earlier tests stored failed runs, a contract run with open gaps: they need a person.
+  assert.equal(d.health.status, "attention");
+  assert.ok(d.todos.some((t: any) => t.kind === "failed_run" && t.link.startsWith("/runs/")), JSON.stringify(d.todos));
+  assert.ok(d.todos.some((t: any) => t.kind === "gaps" && t.link.includes("?gaps=")), JSON.stringify(d.todos));
+  assert.ok(d.todos.length <= 6);
+  // An environment with no runs: nothing counted, nothing to do from runs.
+  const env = db.prepare("INSERT INTO environments (name, label, base_url, health_path, created_at, updated_at) VALUES ('empty', 'Empty', 'http://x', '/', ?, ?)").run(new Date().toISOString(), new Date().toISOString()).lastInsertRowid;
+  const e = (await call("GET", `/api/dashboard?days=7&environment_id=${env}`)).body;
+  assert.equal(e.environment_id, Number(env));
+  assert.equal(e.current.runs, 0);
+  assert.equal(e.health.status, "none");
+  assert.equal(e.latest_runs.length, 0);
+  assert.ok(e.environments.some((x: any) => x.label === "Empty"));
+});
+
+test("dashboard: open issues count each failing test case once, and fixed ones", async () => {
+  const before = (await call("GET", "/api/dashboard?days=7")).body.issues;
+  const t = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+  const run = (env: string, status: string, executions: any[], at: string) =>
+    db.prepare("INSERT INTO runs (collection_name, environment_label, kind, status, result_json, created_at, finished_at) VALUES ('Issues demo', ?, 'plain', ?, ?, ?, ?)")
+      .run(env, status, JSON.stringify({ environment: { label: env }, executions }), at, at);
+  const fail = (request: string) => ({ request, status: 200, assertions: [{ name: "x", error: "boom" }] });
+  // Earlier run in A: TC1, TC2 and TC9 failed. Latest in A: TC1 and TC2 fail (TC9 fixed); in B: TC1 fails and a known bug.
+  run("Env A", "failed", [fail("TC1 a"), fail("TC2 b"), fail("TC9 z")], t(30));
+  run("Env A", "failed", [fail("TC1 a"), fail("TC2 b")], t(20));
+  run("Env B", "failed", [fail("TC1 a"), fail("KNOWN BUG - TC3 c")], t(10));
+  const after = (await call("GET", "/api/dashboard?days=7")).body.issues;
+  assert.equal(after.open - before.open, 3, "TC1 (in two environments) once, TC2, and TC3");
+  assert.equal(after.new - before.new, 2);
+  assert.equal(after.known - before.known, 1);
+  assert.equal(after.fixed - before.fixed, 1, "TC9");
+});

@@ -6,6 +6,8 @@ export type RunStatus =
 
 export type Settings = {
   postman: { connected: boolean; key_hint: string | null; user?: string | null };
+  // Who pays for AI runs: a key saved here, the server's ANTHROPIC_API_KEY, or the Claude Code login on the server.
+  claude?: { source: "saved" | "environment" | "login"; key_hint: string | null };
   secrets?: { key_source: "file" | "env" | "memory"; key_file: string | null };
   runs?: { max_parallel: number; running: number; queued: number } | null;
 };
@@ -65,13 +67,14 @@ export type AiCollectionResult = {
 };
 
 // ---- Debugging failures ----
-export type IssueCategory = "unexplained" | "api_bug" | "known_bug" | "test_defect" | "fixed" | "flaky";
+export type IssueCategory = "unexplained" | "api_bug" | "known_bug" | "test_defect" | "fixed" | "flaky" | "passes_now";
 export type Cause = { title: string; likelihood: "high" | "medium" | "low"; explanation: string; evidence_for?: string[]; evidence_against?: string[] };
 export type Fix = { kind: "report_api_bug" | "change_test" | "fix_environment" | "clarify_contract"; title: string; detail: string; change?: string; recommended?: boolean };
 export type Diagnosis = { request: string; assertion: string; category: string; confidence: string; evidence: string; fix_hint?: string; causes?: Cause[]; fixes?: Fix[] };
 // One line per failure, on the run.
 export type IssueSummary = {
   collection: number; request: string; case_id: string | null; category: IssueCategory; state: "failing" | "passing_now";
+  new_in_known_bug?: boolean; // a KNOWN BUG request failing a check its recorded evidence doesn't cover
   confidence: string | null; summary: string; status: number | null;
 };
 export type Header = { key: string; value: string };
@@ -88,7 +91,7 @@ export type ContractGap = { key: string; text: string; endpoints: string[]; not_
 export type IssueDetail = {
   run: { id: number; kind: "plain" | "ai"; ai_mode: string | null; status: RunStatus; collection_name: string; environment_label: string; contract_id: number | null; created_at: string; plain: boolean };
   issue: {
-    request: string; case_id: string | null; state: "failing" | "passing_now"; category: IssueCategory; confidence: string | null;
+    request: string; case_id: string | null; state: "failing" | "passing_now"; category: IssueCategory; confidence: string | null; new_in_known_bug?: boolean;
     exchange: Exchange | null; failed_assertions: { assertion: string; error: string }[]; test_script: string; prerequest_script: string;
     probes: Probe[]; diagnoses: Diagnosis[]; changes: string[];
   };
@@ -135,6 +138,8 @@ export type ContractDetail = ContractSummary & {
   text_preview: string | null; text_length: number | null;
   runs: { id: number; status: RunStatus; environment_label: string; cost_usd: number | null; created_at: string; finished_at: string | null }[];
   published: Publication[];
+  // Endpoints that already have tests: from a run added to Postman (published) or ready to be.
+  coverage: Record<string, { run_id: number; published: boolean }>;
 };
 export type PostmanSpec = { id: string; name: string; type: string | null; updated_at: string | null };
 export type PublishTarget = { kind: "new"; name: string } | { kind: "folder"; collection_uid: string; folder_name: string; replace: boolean };
@@ -154,18 +159,36 @@ export type Run = {
     | { environment: { label: string; base_url: string }; executions: Execution[]; issues?: IssueSummary[] }
     | { environment: { label: string; base_url: string }; collections: AiCollectionResult[]; report: string; cost_usd: number; server_issue: string | null;
         issues?: IssueSummary[];
+        billing?: { api_key_source: string | null };
         contract?: { name: string; plan: ContractPlan | null; review_rounds: number; collection: any } }
     | null;
 };
 export type RunEvent = { seq: number; type: string; data: Record<string, any>; created_at: string };
 
+export type DashboardWindow = {
+  runs: number; pass_rate: number | null; ai_cost_usd: number; ai_runs: number;
+  known_bug_runs: number; // runs that passed only because their failures are known bugs
+  failed_checks: { known_bug: number; new: number; server_errors: number };
+};
 export type Dashboard = {
   days: number;
-  this_week: { runs: number; pass_rate: number | null; ai_cost_usd: number; ai_runs: number };
-  last_week: { runs: number; pass_rate: number | null; ai_cost_usd: number; ai_runs: number };
-  daily: { date: string; passed: number; known_bugs: number; failed: number; server_issue: number; other: number; total: number; pass_rate: number | null }[];
+  this_week: DashboardWindow;
+  last_week: DashboardWindow;
+  daily: {
+    date: string; passed: number; known_bugs: number; failed: number; server_issue: number; other: number; total: number; pass_rate: number | null;
+    // Failed checks that day across all runs (a run that passed with known bugs still has failures), and server errors.
+    checks_known_bug: number; checks_new: number; server_errors: number; cost_usd: number;
+  }[];
+  // The selected period (days) and the one before it, and the filters used.
+  current: DashboardWindow; previous: DashboardWindow; environment_id: number | null;
+  environments: { id: number; label: string }[];
+  // The one answer, and what needs a person (each with one action).
+  health: { status: "good" | "attention" | "none"; message: string };
+  // Distinct failing test cases in the latest run of each collection + environment; change: since each one's run before.
+  issues: { open: number; new: number; known: number; change: number | null; fixed: number };
+  todos: { kind: "failed_run" | "stopped_run" | "ready" | "maybe_fixed" | "gaps"; title: string; detail: string; action: string; link: string; at: string | null }[];
   known_bugs: { request: string; collection: string; environment: string; run_id: number; seen_at: string }[];
-  latest_runs: { id: number; kind: "plain" | "ai"; ai_mode: "regression" | "build" | null; status: RunStatus; collection: string; environment: string; failed_assertions: number | null; cost_usd: number | null; created_at: string; finished_at: string | null }[];
+  latest_runs: { id: number; kind: "plain" | "ai"; ai_mode: "regression" | "build" | "contract" | null; status: RunStatus; collection: string; environment: string; failed_assertions: number | null; cost_usd: number | null; created_at: string; finished_at: string | null }[];
 };
 
 export type KnownBug = {
@@ -231,6 +254,7 @@ export const api = {
 
   settings: () => request<Settings>("GET", "/settings"),
   savePostmanKey: (api_key: string | null) => request<Settings>("PUT", "/settings/postman", { api_key }),
+  saveClaudeKey: (api_key: string | null) => request<{ claude: NonNullable<Settings["claude"]> }>("PUT", "/settings/claude", { api_key }),
   workspaces: () => request<Workspace[]>("GET", "/postman/workspaces"),
   workspaceCollections: (id: string) => request<PostmanCollection[]>("GET", `/postman/workspaces/${encodeURIComponent(id)}/collections`),
 
@@ -311,5 +335,5 @@ export const api = {
   setGapIntended: (id: number, key: string, intended: boolean) => request<{ key: string; intended: boolean }>("PUT", `/contracts/${id}/gaps/${key}`, { intended }),
   runPublications: (runId: number) => request<Publication[]>("GET", `/runs/${runId}/publications`),
 
-  dashboard: (days = 30) => request<Dashboard>("GET", `/dashboard?days=${days}`),
+  dashboard: (days = 30, environmentId?: number | null) => request<Dashboard>("GET", `/dashboard?days=${days}${environmentId ? `&environment_id=${environmentId}` : ""}`),
 };

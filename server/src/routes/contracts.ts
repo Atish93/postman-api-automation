@@ -56,7 +56,29 @@ export function contractRoutes(app: FastifyInstance, db: DB) {
     text_length: c.text?.length ?? null,
     runs: (db.prepare("SELECT id, status, environment_label, cost_usd, created_at, finished_at FROM runs WHERE contract_id = ? ORDER BY id DESC LIMIT 20").all(c.id) as any[]),
     published: db.prepare("SELECT * FROM contract_publications WHERE contract_id = ? ORDER BY id DESC").all(c.id),
+    coverage: coverageOf(c.id),
   });
+
+  // Which endpoints already have tests: from runs whose tests were added to Postman, or are ready to be
+  // (passed, or only known bugs left). A run whose failures aren't explained doesn't count.
+  // { "GET /pets": { run_id, published } }: the newest such run, preferring one that was added to Postman.
+  const coverageOf = (contractId: number) => {
+    const published = new Set((db.prepare("SELECT run_id FROM contract_publications WHERE contract_id = ?").all(contractId) as any[]).map((r) => r.run_id));
+    const rows = db.prepare("SELECT id, status, result_json FROM runs WHERE contract_id = ? AND result_json IS NOT NULL ORDER BY id").all(contractId) as any[];
+    const cov: Record<string, { run_id: number; published: boolean }> = {};
+    for (const r of rows) {
+      const isPublished = published.has(r.id);
+      if (!isPublished && !["passed", "passed_with_known_bugs"].includes(r.status)) continue;
+      const plan = json(r.result_json)?.contract?.plan;
+      for (const cs of plan?.cases ?? []) {
+        const m = String(cs.endpoint ?? "").trim().match(/^([A-Za-z]+)\s+(\S+)/);
+        if (!m) continue;
+        const key = `${m[1].toUpperCase()} ${m[2]}`;
+        if (!cov[key] || isPublished || !cov[key].published) cov[key] = { run_id: r.id, published: isPublished || !!cov[key]?.published };
+      }
+    }
+    return cov;
+  };
 
   const store = (p: ParsedContract, src: { name?: string; kind: "file" | "url" | "postman"; ref: string | null; filename: string | null; original: Buffer }) => {
     const dup = db.prepare("SELECT id, name FROM contracts WHERE hash = ?").get(p.hash) as any;

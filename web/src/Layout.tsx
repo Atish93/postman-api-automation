@@ -4,18 +4,28 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api.ts";
 import { Icon, Spinner, useTheme, type Theme } from "./ui.tsx";
 
-const NAV = [
-  { to: "/", label: "Dashboard", icon: "home", end: true },
-  { to: "/collections", label: "Collections", icon: "folder" },
-  { to: "/environments", label: "Environments", icon: "globe" },
-  { to: "/contracts", label: "Contracts", icon: "file" },
-  { to: "/runs", label: "Runs", icon: "list" },
-  { to: "/schedules", label: "Schedules", icon: "clock" },
-  { to: "/known-bugs", label: "Known bugs", icon: "bug" },
-  { to: "/changes", label: "AI changes", icon: "sparkle" },
-  { to: "/audit", label: "Audit log", icon: "shield" },
-  { to: "/settings", label: "Settings", icon: "gear" },
+// Grouped by what people come to do.
+const GROUPS: { title: string; items: { to: string; label: string; icon: string; end?: boolean }[] }[] = [
+  { title: "Overview", items: [
+    { to: "/", label: "Dashboard", icon: "home", end: true },
+    { to: "/runs", label: "Runs", icon: "list" },
+  ] },
+  { title: "Build tests", items: [
+    { to: "/contracts", label: "Contracts", icon: "file" },
+    { to: "/collections", label: "Collections", icon: "folder" },
+    { to: "/environments", label: "Environments", icon: "globe" },
+  ] },
+  { title: "Results", items: [
+    { to: "/known-bugs", label: "Known bugs", icon: "bug" },
+    { to: "/changes", label: "AI changes", icon: "sparkle" },
+    { to: "/schedules", label: "Schedules", icon: "clock" },
+  ] },
+  { title: "Admin", items: [
+    { to: "/settings", label: "Settings", icon: "gear" },
+    { to: "/audit", label: "Audit log", icon: "shield" },
+  ] },
 ];
+const NAV = GROUPS.flatMap((g) => g.items);
 
 function LogoutButton({ compact }: { compact?: boolean }) {
   const qc = useQueryClient();
@@ -81,9 +91,12 @@ export function Layout() {
       <div className="hidden w-56 shrink-0 border-r border-line bg-card md:block">
       <aside className="sticky top-0 flex h-screen flex-col px-3 py-4">
         <div className="px-2 pb-6"><Logo /></div>
-        <nav className="flex flex-col gap-1">
-          {NAV.map((n) => (
-            <NavLink key={n.to} to={n.to} end={n.end} className={link}><Icon name={n.icon} />{n.label}</NavLink>
+        <nav className="flex flex-col gap-5" aria-label="Main">
+          {GROUPS.map((g) => (
+            <div key={g.title} className="flex flex-col gap-0.5">
+              <div className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted">{g.title}</div>
+              {g.items.map((n) => <NavLink key={n.to} to={n.to} end={n.end} className={link}><Icon name={n.icon} />{n.label}</NavLink>)}
+            </div>
           ))}
         </nav>
         <div className="mt-auto flex items-center justify-between gap-2 px-2"><ThemeSwitch />{loginsOn && <LogoutButton />}</div>

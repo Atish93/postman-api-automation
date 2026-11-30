@@ -10,18 +10,23 @@ import { join } from "node:path";
 import { stringify as toYaml } from "yaml";
 import type { DB } from "./db.ts";
 import { agentDir, specOf } from "./runs/ai.ts";
+import { collectionOfRun, descriptionsOf, isRecorded } from "./knownBugs.ts";
 
 const KNOWN_BUG = "KNOWN BUG - ";
 export const baseName = (request: string) => request.replace(KNOWN_BUG, "");
 export const caseIdOf = (request: string) => baseName(request).match(/^(TC\d{2,3})\b/)?.[1] ?? null;
 
 // ---- Categories, in the order the run page lists them ----
-export type Category = "unexplained" | "api_bug" | "known_bug" | "test_defect" | "fixed" | "flaky";
-const ORDER: Category[] = ["unexplained", "api_bug", "known_bug", "test_defect", "flaky", "fixed"];
+// passes_now: it failed during the run but passed in the run's last pass, without a fix by the self-healer.
+export type Category = "unexplained" | "api_bug" | "known_bug" | "test_defect" | "fixed" | "flaky" | "passes_now";
+const ORDER: Category[] = ["unexplained", "api_bug", "known_bug", "test_defect", "flaky", "fixed", "passes_now"];
 
-function categoryOf(request: string, diagnoses: any[], passingNow: boolean): Category {
+// newInKnownBug: a KNOWN BUG request failing a check its description doesn't record. Strictly, that's not the
+// known bug (knownBugs.ts): it's diagnosed or unexplained like any other failure until its evidence is recorded.
+function categoryOf(request: string, diagnoses: any[], passingNow: boolean, newInKnownBug = false): Category {
   const mine = diagnoses.filter((d) => d.request === request);
-  if (request.startsWith(KNOWN_BUG) && !mine.some((d) => d.category === "test_defect")) return "known_bug";
+  if (passingNow) return mine.some((d) => d.category === "test_defect") ? "fixed" : "passes_now";
+  if (request.startsWith(KNOWN_BUG) && !newInKnownBug && !mine.some((d) => d.category === "test_defect")) return "known_bug";
   if (mine.some((d) => d.category === "api_bug")) return "api_bug";
   if (mine.some((d) => d.category === "test_defect")) return passingNow ? "fixed" : "test_defect";
   if (mine.some((d) => d.category === "flaky")) return "flaky";
@@ -60,16 +65,18 @@ export function collectionsOf(result: any): any[] {
 }
 
 // A collection's issues as stored by the agent, or rebuilt from failures and diagnoses for older runs.
+// Every failure is listed, even one the agent kept no bundle for.
 function storedIssues(c: any): any[] {
-  if (Array.isArray(c.issues)) return c.issues;
+  const stored: any[] = Array.isArray(c.issues) ? c.issues : [];
+  const has = new Set(stored.map((i) => i.request));
   const byRequest = new Map<string, any[]>();
-  for (const f of c.failures ?? []) byRequest.set(f.request, [...(byRequest.get(f.request) ?? []), f]);
-  return [...byRequest].map(([request, failures]) => ({
+  for (const f of c.failures ?? []) if (!has.has(f.request)) byRequest.set(f.request, [...(byRequest.get(f.request) ?? []), f]);
+  return [...stored, ...[...byRequest].map(([request, failures]) => ({
     request, case_id: caseIdOf(request), state: "failing", exchange: null,
     failed_assertions: failures.map((f) => ({ assertion: f.assertion, error: f.error })),
     test_script: "", prerequest_script: "", probes: [],
     diagnoses: (c.diagnoses ?? []).filter((d: any) => d.request === request), changes: [],
-  }));
+  }))];
 }
 
 // What the debugger found when asked again, per failure: newer probes are added, newer diagnoses replace older ones.
@@ -88,25 +95,38 @@ export function debugOverlay(db: DB, runId: number): Overlay {
   return m;
 }
 
+// The collection each of a run's collections belongs to, for checking which known-bug checks are recorded.
+export type CollectionOf = (collection: number) => any | null;
+
 // Every issue of every collection, with the overlay applied.
-function allIssues(result: any, overlay: Overlay) {
-  return collectionsOf(result).flatMap((c, collection) => storedIssues(c).map((i) => {
+function allIssues(result: any, overlay: Overlay, collectionOf?: CollectionOf) {
+  return collectionsOf(result).flatMap((c, collection) => {
+    const col = collectionOf?.(collection) ?? null;
+    const descriptions = col ? descriptionsOf(col) : null;
+    return storedIssues(c).map((i) => issueWith(c, collection, i, overlay, descriptions));
+  });
+}
+
+function issueWith(c: any, collection: number, i: any, overlay: Overlay, descriptions: Map<string, string> | null) {
     const o = overlay.get(key(collection, i.request));
     const ownDiagnoses = i.diagnoses?.length ? i.diagnoses : (c.diagnoses ?? []).filter((d: any) => d.request === i.request);
     // The debugger records diagnoses under the request's name at that time; match them by base name.
     const later = (o?.diagnoses ?? []).map((d: any) => ({ ...d, request: i.request }));
     const diagnoses = later.length ? [...ownDiagnoses.filter((d: any) => !later.some((x: any) => x.assertion === d.assertion)), ...later] : ownDiagnoses;
-    return { collection, c, issue: { ...i, probes: [...(i.probes ?? []), ...(o?.probes ?? [])], diagnoses } };
-  }));
+    // Every check this request failed in the run; unrecorded ones make a known bug "failing in a new way".
+    const checks = [...(c.failures ?? []).filter((f: any) => f.request === i.request).map((f: any) => f.assertion), ...(i.failed_assertions ?? []).map((a: any) => a.assertion)];
+    const new_in_known_bug = !!descriptions && i.request.startsWith(KNOWN_BUG) && i.state !== "passing_now"
+      && checks.some((a: string) => !isRecorded(descriptions, { request: i.request, assertion: a }));
+    return { collection, c, issue: { ...i, probes: [...(i.probes ?? []), ...(o?.probes ?? [])], diagnoses, new_in_known_bug } };
 }
 
 // One line per failure, for the run page and the debug page's previous/next.
-export function issueSummaries(result: any, overlay: Overlay = new Map()) {
-  return allIssues(result, overlay).map(({ collection, issue: i }) => {
-    const category = categoryOf(i.request, i.diagnoses, i.state === "passing_now");
+export function issueSummaries(result: any, overlay: Overlay = new Map(), collectionOf?: CollectionOf) {
+  return allIssues(result, overlay, collectionOf).map(({ collection, issue: i }) => {
+    const category = categoryOf(i.request, i.diagnoses, i.state === "passing_now", i.new_in_known_bug);
     const d = i.diagnoses.find((x: any) => x.category === "api_bug") ?? i.diagnoses[0];
     return {
-      collection, request: i.request, case_id: i.case_id ?? caseIdOf(i.request), category, state: i.state,
+      collection, request: i.request, case_id: i.case_id ?? caseIdOf(i.request), category, state: i.state, new_in_known_bug: i.new_in_known_bug,
       confidence: d?.confidence ?? null,
       summary: d?.evidence ?? i.failed_assertions?.map((a: any) => `${a.assertion}: ${a.error}`).join("; ") ?? "",
       status: i.exchange?.status ?? null,
@@ -116,13 +136,13 @@ export function issueSummaries(result: any, overlay: Overlay = new Map()) {
 
 // The run's result as the run page needs it: the heavy debug bundles and collection copies replaced by one
 // summary line per failure.
-export function lightResult(result: any, overlay: Overlay = new Map()) {
+export function lightResult(result: any, overlay: Overlay = new Map(), collectionOf?: CollectionOf) {
   if (!result) return result;
-  if (!result.collections) return Array.isArray(result.executions) ? { ...result, issues: issueSummaries(result, overlay) } : result;
+  if (!result.collections) return Array.isArray(result.executions) ? { ...result, issues: issueSummaries(result, overlay, collectionOf) } : result;
   return {
     ...result,
     collections: result.collections.map(({ issues: _issues, collection: _collection, ...c }: any) => c),
-    issues: issueSummaries(result, overlay),
+    issues: issueSummaries(result, overlay, collectionOf),
   };
 }
 
@@ -139,13 +159,14 @@ export function runCollection(db: DB, run: any, result: any, collection: number)
 export function issueDetail(db: DB, run: any, collection: number, request: string) {
   const result = run.result_json ? JSON.parse(run.result_json) : null;
   const overlay = debugOverlay(db, run.id);
-  const issues = allIssues(result, overlay);
+  const collectionOf: CollectionOf = (i) => collectionOfRun(db, run, result, i);
+  const issues = allIssues(result, overlay, collectionOf);
   const found = issues.find((x) => x.collection === collection && x.issue.request === request)
     // After "Mark as known bug" the request has a new name; an old link still finds it.
     ?? issues.find((x) => x.collection === collection && baseName(x.issue.request) === baseName(request));
   if (!found) return null;
   const issue = found.issue;
-  const all = issueSummaries(result, overlay);
+  const all = issueSummaries(result, overlay, collectionOf);
   const at = all.findIndex((i) => i.collection === collection && i.request === issue.request);
   const neighbour = (k: number) => (all[k] ? { collection: all[k].collection, request: all[k].request, case_id: all[k].case_id } : null);
   const summary = all[at];
@@ -166,7 +187,8 @@ export function issueDetail(db: DB, run: any, collection: number, request: strin
     can: {
       resend: exchange ? null : "This run was recorded before request details were kept.",
       debug: runCollection(db, run, result, collection) ? null : "The collection this run used is no longer here.",
-      known_bug: summary.category === "known_bug" ? "It's already a known bug." : summary.state === "passing_now" ? "It passes now." : null,
+      // A known bug failing in a new way can be marked again: its new checks are recorded.
+      known_bug: summary.category === "known_bug" ? "It's already a known bug, and every failing check is recorded." : summary.state === "passing_now" ? "It passes now." : null,
       fix: summary.state === "passing_now" ? "It passes now." : runCollection(db, run, result, collection) ? null : "The collection this run used is no longer here.",
     },
   };
@@ -197,7 +219,7 @@ function historyOf(db: DB, run: any, request: string) {
     const cols = collectionsOf(JSON.parse(r.result_json));
     const execution = cols.flatMap((c) => c.executions ?? []).find((e: any) => same(e.request));
     const failedThere = cols.some((c) => (c.failures ?? []).some((f: any) => same(f.request)));
-    const outcome = failedThere ? "failed" : execution ? (execution.failed || execution.error ? "failed" : "passed") : cols.some((c) => c.executions) ? "not_run" : "unknown";
+    const outcome = failedThere ? "failed" : execution ? (execution.failed || execution.error || (execution.status ?? 0) >= 500 ? "failed" : "passed") : cols.some((c) => c.executions) ? "not_run" : "unknown";
     return { run_id: r.id, at: r.created_at, outcome };
   });
 }

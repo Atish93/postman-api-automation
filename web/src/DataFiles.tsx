@@ -3,7 +3,7 @@ import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type DataFile } from "./api.ts";
 import { relativeTime } from "./format.ts";
-import { Button, Card, ErrorNote, Field, Icon, Modal, Spinner, inputClass, useToast } from "./ui.tsx";
+import { Button, Card, ErrorNote, Field, Icon, Modal, Spinner, inputClass, useToast, InfoTip } from "./ui.tsx";
 
 const rows = (n: number) => `${n} row${n === 1 ? "" : "s"}`;
 
@@ -56,13 +56,10 @@ export function TestDataCard({ collectionId }: { collectionId: number }) {
   };
 
   return (
-    <Card title="Test data" actions={<>
+    <Card title={<span className="flex items-center gap-2">Test data<InfoTip align="left" text={'A plain run with a data file goes once per row. The first CSV row names the variables (or use a JSON list of objects); requests use them as {{email}} and tests as pm.iterationData.get("email").'} /></span>} actions={<>
       <input ref={input} type="file" accept=".csv,.json,text/csv,application/json" className="sr-only" aria-label="Choose a CSV or JSON file" onChange={(e) => pick(e.target.files?.[0])} />
       <Button size="sm" icon="upload" busy={upload.isPending} onClick={() => input.current?.click()}>Upload CSV or JSON</Button>
     </>}>
-      <p className="px-4 pt-3 text-xs text-ink-2">
-        A plain run with a data file goes once per row. The first CSV row names the variables (or use a JSON list of objects); requests use them as <code className="font-mono">{"{{email}}"}</code> and tests as <code className="font-mono">pm.iterationData.get("email")</code>.
-      </p>
       {files.isPending ? <div className="flex justify-center py-6 text-muted"><Spinner /></div> : files.error ? <div className="p-4"><ErrorNote error={files.error} /></div> : !files.data?.length ? (
         <p className="px-4 py-4 text-sm text-muted">No data files yet.</p>
       ) : (

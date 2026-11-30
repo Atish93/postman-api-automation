@@ -44,6 +44,14 @@ const result = job.kind === "debug"
       ...(job.plan && { contract: { name: "c", plan: job.plan, review_rounds: 1, collection: job.collection } }),
       cost_usd: 0.3, report: "Applied the fix; everything passes.",
     };
-if (process.env.QA_RESULT_FILE) writeFileSync(process.env.QA_RESULT_FILE, JSON.stringify({ kind: job.kind, exit_code: code, ...result }));
+// FAKE_FOLLOWUP_NO_BUNDLE: like an agent before debug bundles, the findings are only in the collection's diagnoses.
+if (process.env.FAKE_FOLLOWUP_NO_BUNDLE && job.kind === "debug") {
+  const c = (result as any).collections[0];
+  c.diagnoses = c.issues[0].diagnoses;
+  c.issues = [];
+}
+// Like the SDK: which credential paid (here also the key's last 4 characters, so the tests can tell which key).
+const billing = { api_key_source: process.env.ANTHROPIC_API_KEY ? "ANTHROPIC_API_KEY" : "none", key_end: process.env.ANTHROPIC_API_KEY?.slice(-4) ?? null };
+if (process.env.QA_RESULT_FILE) writeFileSync(process.env.QA_RESULT_FILE, JSON.stringify({ kind: job.kind, exit_code: code, billing, ...result }));
 emit("followup_finished", { kind: job.kind, request: name, exit_code: code });
 process.exit(code);

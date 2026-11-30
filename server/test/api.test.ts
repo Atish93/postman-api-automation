@@ -141,9 +141,16 @@ test("plain run: a failing assertion fails the run", async () => {
   assert.match(run.result.executions[1].assertions[0].error, /expected 2 to deeply equal 3/);
 });
 
-test("plain run: failures only in KNOWN BUG requests count as passed with known bugs", async () => {
-  const id = (await call("POST", "/api/collections/upload", fixtureCollection({ failItems: true, itemsName: "KNOWN BUG - 02 Items" }))).body.id;
-  assert.equal((await startRun(id)).status, "passed_with_known_bugs");
+test("plain run: a KNOWN BUG failure counts as known only if its description records that check", async () => {
+  // Recorded ("- <check>: <evidence>", as the agents and the dashboard write it): passed with known bugs.
+  const recorded = fixtureCollection({ failItems: true, itemsName: "KNOWN BUG - 02 Items" }) as any;
+  recorded.info.name = "Known bug, recorded";
+  recorded.item[1].request.description = "This request currently fails because of an API bug:\n- Two items: the API returns 2, documented 3.";
+  assert.equal((await startRun((await call("POST", "/api/collections/upload", recorded)).body.id)).status, "passed_with_known_bugs");
+  // Named KNOWN BUG but failing a check its evidence doesn't cover: a new failure.
+  const run = await startRun((await call("POST", "/api/collections/upload", fixtureCollection({ failItems: true, itemsName: "KNOWN BUG - 02 Items" }))).body.id);
+  assert.equal(run.status, "failed");
+  assert.match(run.message, /1 known bug failed in a new way: 02 Items/);
 });
 
 test("plain run: a failing health check stops with the server-issue message", async () => {

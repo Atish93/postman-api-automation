@@ -9,7 +9,7 @@ import { duration, money } from "./format.ts";
 import { Markdown } from "./markdown.tsx";
 import { Button, Drawer, FilterPills, Icon, Segmented, Spinner } from "./ui.tsx";
 
-type AiResult = { collections: AiCollectionResult[]; report: string; issues?: IssueSummary[]; contract?: { plan: any; review_rounds: number } };
+type AiResult = { collections: AiCollectionResult[]; report: string; issues?: IssueSummary[]; contract?: { plan: any; review_rounds: number }; billing?: { api_key_source: string | null } };
 export const aiResultOf = (r: Run): AiResult | null => (r.result && "collections" in r.result ? (r.result as AiResult) : null);
 
 // ---- Failure categories ----
@@ -20,6 +20,7 @@ export const CATEGORY: Record<IssueCategory, { label: string; plural: string; co
   test_defect: { label: "Test mistake", plural: "Test mistakes", color: "var(--status-serious)" },
   flaky: { label: "Flaky", plural: "Flaky", color: "var(--status-neutral)" },
   fixed: { label: "Fixed by self-healer", plural: "Fixed", color: "var(--status-good)" },
+  passes_now: { label: "Passes now", plural: "Pass now", color: "var(--status-good)" },
 };
 export function CategoryChip({ category }: { category: IssueCategory }) {
   const c = CATEGORY[category];
@@ -28,7 +29,7 @@ export function CategoryChip({ category }: { category: IssueCategory }) {
 export const issueHref = (runId: number, i: { collection: number; request: string }) =>
   `/runs/${runId}/debug?collection=${i.collection}&request=${encodeURIComponent(i.request)}`;
 
-function SectionCard({ icon, iconColor, title, note, actions, children, className = "" }: { icon: string; iconColor?: string; title: ReactNode; note?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string }) {
+export function SectionCard({ icon, iconColor, title, note, actions, children, className = "" }: { icon: string; iconColor?: string; title: ReactNode; note?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string }) {
   return (
     <section className={`flex min-w-0 flex-col rounded-xl border border-line bg-card ${className}`}>
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
@@ -77,8 +78,8 @@ export function StatTiles({ run, issues }: { run: Run; issues: IssueSummary[] })
   if (run.assertions == null) return null;
   const failed = run.failed_assertions ?? 0, total = run.assertions;
   const counts = new Map<IssueCategory, number>();
-  for (const i of issues) counts.set(i.category, (counts.get(i.category) ?? 0) + 1);
-  const breakdown = [...counts].map(([c, n]) => `${n} ${(n === 1 && c !== "fixed" ? CATEGORY[c].label : CATEGORY[c].plural).replace(/^(?!API)\w/, (ch) => ch.toLowerCase())}`).join(" · ");
+  for (const i of issues) if (i.state !== "passing_now") counts.set(i.category, (counts.get(i.category) ?? 0) + 1);
+  const breakdown = [...counts].map(([c, n]) => `${n} ${(n === 1 ? CATEGORY[c].label : CATEGORY[c].plural).replace(/^(?!API)\w/, (ch) => ch.toLowerCase())}`).join(" · ");
   const cases = aiResultOf(run)?.contract?.plan?.cases?.length;
   const tile = (label: string, value: ReactNode, extra?: ReactNode) => (
     <div key={label} className="rounded-xl border border-line bg-card px-4 py-3">
@@ -89,22 +90,31 @@ export function StatTiles({ run, issues }: { run: Run; issues: IssueSummary[] })
   );
   return (
     <section aria-label="Run numbers" className={`grid grid-cols-2 gap-3 md:grid-cols-3 ${run.kind === "ai" ? "lg:grid-cols-5" : "lg:grid-cols-4"}`}>
-      {tile("Checks passed", <>{total - failed} <span className="text-base font-normal text-ink-2">/ {total}</span></>,
-        <div className="mt-2 flex h-1.5 overflow-hidden rounded-full" style={{ background: "color-mix(in srgb, var(--status-critical) 30%, var(--line))" }}>
-          <div style={{ width: `${total ? ((total - failed) / total) * 100 : 0}%`, background: "var(--status-good)" }} />
-        </div>)}
+      {total === 0 ? tile("Checks passed", <span className="text-ink-2">No checks</span>, <div className="mt-0.5 text-xs text-ink-2">The requests have no tests</div>) :
+        tile("Checks passed", <>{total - failed} <span className="text-base font-normal text-ink-2">/ {total}</span></>,
+          <div className="mt-2 flex h-1.5 overflow-hidden rounded-full" style={{ background: "color-mix(in srgb, var(--status-critical) 30%, var(--line))" }}>
+            <div style={{ width: `${((total - failed) / total) * 100}%`, background: "var(--status-good)" }} />
+          </div>)}
       {tile("Failed checks", <span className={failed ? "text-bad-ink" : ""}>{failed}</span>, breakdown && <div className="mt-0.5 text-xs text-ink-2">{breakdown}</div>)}
       {tile(cases ? "Requests · Test cases" : "Requests", <>{run.requests ?? "–"}{cases ? <span className="text-base font-normal text-ink-2"> · {cases}</span> : null}</>)}
       {tile("Duration", run.duration_ms != null ? duration(run.duration_ms) : "–")}
-      {run.kind === "ai" && tile("AI cost", run.cost_usd != null ? money(run.cost_usd) : "–")}
+      {run.kind === "ai" && tile("AI cost", run.cost_usd != null ? money(run.cost_usd) : "–", <div className="mt-0.5 text-xs text-ink-2">{billingNote(aiResultOf(run)?.billing?.api_key_source)}</div>)}
     </section>
   );
+}
+
+// Who paid for the AI, from the credential the agent SDK reported. The amount itself is the SDK's estimate.
+function billingNote(source: string | null | undefined) {
+  if (source === "ANTHROPIC_API_KEY" || source === "/login managed key" || source === "apiKeyHelper") return "Estimate · billed to a Claude Platform API key";
+  if (source === "none") return "Estimate · Claude subscription login, not billed to the Claude Platform";
+  return "Estimate at API prices";
 }
 
 // ---- 3a. Agent report: one row per failure, with a way into its debug page ----
 const FILTERS: { value: "all" | IssueCategory; label: string }[] = [
   { value: "all", label: "All" }, { value: "unexplained", label: "Unexplained" }, { value: "api_bug", label: "API bugs" },
   { value: "known_bug", label: "Known bugs" }, { value: "test_defect", label: "Test mistakes" }, { value: "flaky", label: "Flaky" }, { value: "fixed", label: "Fixed" },
+  { value: "passes_now", label: "Pass now" },
 ];
 export function AgentReportCard({ run, issues, multi, onOpenReport, className, plain }: { run: Run; issues: IssueSummary[]; multi: string[] | null; onOpenReport?: () => void; className?: string; plain?: boolean }) {
   const [filter, setFilter] = useState<"all" | IssueCategory>("all");
@@ -125,14 +135,15 @@ export function AgentReportCard({ run, issues, multi, onOpenReport, className, p
                   {i.case_id && <span className="font-mono text-xs text-muted">{i.case_id}</span>}
                   <span className="font-medium">{i.request.replace(/^KNOWN BUG - /, "").replace(/^TC\d+\s+/, "")}</span>
                   <CategoryChip category={i.category} />
+                  {i.new_in_known_bug && <span className="rounded-full px-2 py-0.5 text-xs font-medium text-warning" style={{ background: "color-mix(in srgb, var(--status-warning) 14%, transparent)" }} title="A known bug that failed a check its recorded evidence doesn't cover">Known bug, new failure</span>}
                   {i.confidence && <span className="text-xs text-muted">{i.confidence} confidence</span>}
                   {multi && <span className="text-xs text-muted">· {multi[i.collection]}</span>}
                 </div>
                 {i.summary && <p className="mt-0.5 line-clamp-2 text-sm text-ink-2">{i.summary}</p>}
               </div>
               <Link to={issueHref(run.id, i)} aria-label={`${i.category === "fixed" ? "View fix for" : "Debug"} ${i.request}`}
-                className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium ring-1 ${i.category === "fixed" ? "text-ink-2 ring-line hover:text-ink" : "bg-accent/15 text-ink ring-accent/50 hover:bg-accent/25"}`}>
-                <Icon name={i.category === "fixed" ? "check" : "bug"} size={13} />{i.category === "fixed" ? "View fix" : "Debug"}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium ring-1 ${i.state === "passing_now" ? "text-ink-2 ring-line hover:text-ink" : "bg-accent/15 text-ink ring-accent/50 hover:bg-accent/25"}`}>
+                <Icon name={i.state === "passing_now" ? "check" : "bug"} size={13} />{i.category === "fixed" ? "View fix" : i.state === "passing_now" ? "View" : "Debug"}
               </Link>
             </li>
           ))}
@@ -199,7 +210,8 @@ export function TestCasesCard({ run }: { run: Run }) {
   const haveExecs = (res?.collections ?? []).some((c) => c.executions);
   const outcome = (e: (typeof execs)[number] | undefined): Pick<CaseRow, "result" | "note"> => {
     if (!e) return { result: haveExecs ? "Not run" : "–" };
-    const bad = e.failed > 0 || !!e.error;
+    // A server error is a failure even when the request's tests passed (as the agents count it).
+    const bad = e.failed > 0 || !!e.error || (e.status ?? 0) >= 500;
     if (!bad) return { result: "Passed" };
     return { result: e.request.startsWith("KNOWN BUG - ") ? "Known bug" : "Failed", note: e.error ? "no response" : e.status ? `got ${e.status}` : undefined };
   };
@@ -334,7 +346,7 @@ export function FullReportPanel({ run, issues, events, open, onClose, onEmail }:
                           <div><span className="font-medium">{i.request.replace(/^KNOWN BUG - /, "")}</span>{i.confidence && <span className="text-xs text-muted"> · {i.confidence}</span>}</div>
                           {i.summary && <p className="mt-0.5 text-ink-2">{i.summary}</p>}
                         </div>
-                        <Link to={issueHref(run.id, i)} onClick={onClose} className="shrink-0 text-sm font-medium text-accent hover:underline">{c === "fixed" ? "View fix" : "Debug"}</Link>
+                        <Link to={issueHref(run.id, i)} onClick={onClose} className="shrink-0 text-sm font-medium text-accent hover:underline">{c === "fixed" ? "View fix" : c === "passes_now" ? "View" : "Debug"}</Link>
                       </li>
                     ))}
                   </ul>

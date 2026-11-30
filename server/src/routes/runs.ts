@@ -4,10 +4,11 @@ import { z } from "zod";
 import { now, type DB } from "../db.ts";
 import { HttpError } from "../errors.ts";
 import { FINISHED, type RunManager } from "../runs/manager.ts";
-import { debugOverlay, issueDetail, lightResult, type Overlay } from "../debug.ts";
+import { debugOverlay, issueDetail, lightResult, type CollectionOf, type Overlay } from "../debug.ts";
+import { collectionOfRun } from "../knownBugs.ts";
 import { markKnownBug, resend, startDebug, startFix } from "../runs/followup.ts";
 
-const view = (r: any, withResult = false, overlay?: Overlay) => ({
+const view = (r: any, withResult = false, overlay?: Overlay, collectionOf?: CollectionOf) => ({
   id: r.id, kind: r.kind, ai_mode: r.ai_mode ?? null, request: r.request ?? null, status: r.status, message: r.message,
   schedule_id: r.schedule_id ?? null, unattended: !!r.unattended,
   data_file: r.data_file_name ? { id: r.data_file_id ?? null, name: r.data_file_name } : null,
@@ -22,7 +23,7 @@ const view = (r: any, withResult = false, overlay?: Overlay) => ({
   // A fix run: the failure it fixes, in the run it came from.
   parent_run_id: r.parent_run_id ?? null,
   followup: r.followup_json ? (({ collection, request, fix }) => ({ collection, request, fix: { title: fix?.title, kind: fix?.kind } }))(JSON.parse(r.followup_json)) : null,
-  ...(withResult && { result: r.result_json ? lightResult(JSON.parse(r.result_json), overlay) : null }),
+  ...(withResult && { result: r.result_json ? lightResult(JSON.parse(r.result_json), overlay, collectionOf) : null }),
 });
 
 // A data file can drive a plain run of its own collection.
@@ -120,7 +121,8 @@ export function runsRoutes(app: FastifyInstance, db: DB, runs: RunManager) {
 
   app.get<{ Params: { id: string } }>("/api/runs/:id", async (req) => {
     const r = getRow(Number(req.params.id));
-    return view(r, true, debugOverlay(db, r.id));
+    const result = r.result_json ? JSON.parse(r.result_json) : null;
+    return view(r, true, debugOverlay(db, r.id), (i) => collectionOfRun(db, r, result, i));
   });
 
   // Every event of a run so far (after=<seq> for only newer ones).

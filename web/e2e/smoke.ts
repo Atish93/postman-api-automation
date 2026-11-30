@@ -96,13 +96,13 @@ await check("an empty dashboard shows the getting-started steps", async () => {
 await check("Settings: a wrong Postman key is refused with a reason", async () => {
   await page.goto(`${base}/settings`);
   await page.getByPlaceholder("PMAK-…").fill("PMAK-wrong");
-  await button("Save key").click();
+  await button("Save the Postman key").click();
   await page.getByText("Postman rejected the API key").waitFor();
 });
 
 await check("Settings: the right key connects, and only its end is shown", async () => {
   await page.getByPlaceholder("PMAK-…").fill(POSTMAN_KEY);
-  await button("Save key").click();
+  await button("Save the Postman key").click();
   await page.getByText("Connected · key ending").waitFor();
   if ((await page.content()).includes(POSTMAN_KEY)) throw new Error("the full key is on the page");
 });
@@ -206,11 +206,12 @@ await check("Runs: the history lists both runs and filters by status", async () 
   if (await page.getByRole("link", { name: "#2" }).count()) throw new Error("the server-issue run is still listed");
 });
 
-await check("Dashboard: shows the runs and the headline figures", async () => {
+await check("Dashboard: the health answer, the headline figures, the chart and the runs", async () => {
   await page.goto(base);
-  await page.getByText("Runs, last 7 days").waitFor();
-  await page.getByRole("heading", { name: "Latest runs" }).waitFor();
-  await page.getByText("Runs per day").waitFor();
+  await page.getByRole("region", { name: "Health" }).waitFor();
+  await page.getByText("Pass rate", { exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Results over time" }).waitFor();
+  await page.getByRole("heading", { name: "Recent runs" }).waitFor();
 });
 
 await check("Settings: email is saved and a test email arrives", async () => {
@@ -269,7 +270,7 @@ await check("Run: email the report by hand, and open it", async () => {
 
 await check("Settings: says secrets are encrypted and where the key file is", async () => {
   await page.goto(`${base}/settings`);
-  await page.getByText("are stored encrypted (AES-256-GCM)").waitFor();
+  await page.getByText("Stored encrypted.", { exact: true }).waitFor(); // the details are behind its (i)
   await page.getByText(/secret\.key/).first().waitFor();
 });
 
@@ -449,7 +450,7 @@ await check("Case review: drop one, edit one, add one; what's sent is exactly th
 
 await check("Add to Postman: choose the workspace, then a folder in an existing collection, confirm", async () => {
   await page.goto(`${base}/runs/${finished}`);
-  await button("Choose where to add it").click();
+  await button("Add to Postman").click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Workspace").selectOption({ label: "Practice (personal)" });
   await dialog.getByRole("radio", { name: /A folder in an existing collection/ }).check();
@@ -462,7 +463,8 @@ await check("Add to Postman: choose the workspace, then a folder in an existing 
   await page.getByText("Added 3 requests to Practice → Fake API tests (from Postman) → Pets contract").waitFor();
   const folder = pm.store.get("1-abc").item.find((i: any) => i.name === "Pets contract");
   if (folder?.item?.length !== 3) throw new Error("the folder isn't in the collection");
-  await page.getByText(/Added 3 requests to Practice → folder Pets contract in collection Fake API tests/).waitFor();
+  await page.getByText("Added to Postman", { exact: true }).waitFor();
+  await page.getByText(/3 requests in/).first().waitFor();
 });
 
 await check("Add to Postman as a new project: asks each environment's base URL and creates the environments", async () => {
@@ -489,7 +491,7 @@ await check("Add to Postman as a new project: asks each environment's base URL a
 await check("Contract page: lists its runs and where its tests are in Postman", async () => {
   await page.goto(`${base}/contracts/${contractId}`);
   await page.getByText("Practice → Fake API tests (from Postman) → Pets contract").waitFor();
-  await page.getByText(`#${finished} on Test`).waitFor();
+  await page.getByText(`#${finished}`, { exact: true }).first().waitFor();
 });
 
 await check("Schedules page lists the schedule", async () => {

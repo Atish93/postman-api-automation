@@ -6,6 +6,7 @@ import { ZodError } from "zod";
 import { openDb, type DB } from "./db.ts";
 import { HttpError } from "./errors.ts";
 import { RunManager } from "./runs/manager.ts";
+import { applyStrictKnownBugs, settleMarkedRuns } from "./runs/followup.ts";
 import { settingsRoutes } from "./routes/settings.ts";
 import { postmanRoutes } from "./routes/postman.ts";
 import { collectionsRoutes } from "./routes/collections.ts";
@@ -32,6 +33,8 @@ export function buildApp(db: DB = openDb(), opts: { logger?: boolean; auth?: boo
   const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 20 * 1024 * 1024, trustProxy: process.env.QA_TRUST_PROXY === "1" });
   securityHeaders(app);
   // When a run finishes, email its report if its collection's rule says so, and note that on the run.
+  settleMarkedRuns(db);
+  applyStrictKnownBugs(db);
   const runs: RunManager = new RunManager(db, async (runId) => {
     const sent = await notifyRunFinished(db, runId);
     if (sent) runs.addEvent(runId, sent.status === "sent" ? "email_sent" : "email_failed", sent);

@@ -239,13 +239,16 @@ export async function checkServerHealth(): Promise<string | null> {
 // Splits the last run's failures: repeats of a recorded known bug need no investigation.
 // A failure counts as a repeat only if it is in a KNOWN BUG request AND it is the same
 // assertion recorded in that request's description when it was marked.
+// A known-bug repeat: a failure in a KNOWN BUG request whose check is recorded in that request's description.
+// The dashboard uses the same rule (server/src/knownBugs.ts).
+function isRepeat(f: Failure) {
+  if (!f.request.startsWith(KNOWN_BUG_PREFIX)) return false;
+  const d = findRequest(f.request)?.request?.description;
+  return (typeof d === "string" ? d : d?.content ?? "").includes(`- ${f.assertion}:`);
+}
+
 function triage() {
   const requests = requestsOf(state.collection?.item);
-  const isRepeat = (f: Failure) => {
-    if (!f.request.startsWith(KNOWN_BUG_PREFIX)) return false;
-    const desc = requests.find((r) => r.name === f.request)?.request?.description ?? "";
-    return desc.includes(`- ${f.assertion}:`);
-  };
   const failures = state.lastRun?.failures ?? [];
   const failing = new Set(failures.map((f) => f.request));
   const needs = failures.filter((f) => !isRepeat(f));
@@ -283,8 +286,9 @@ export function canShip(): string | null {
   if (!state.collection || !state.lastRun) return "no collection has been run yet";
   if (state.dirty) return "the collection changed since its last run; run it again first";
   if (breakerTripped()) return "the circuit breaker has tripped";
-  const unexplained = state.lastRun.failures.filter((f) => !f.request.startsWith(KNOWN_BUG_PREFIX));
-  if (unexplained.length) return `${unexplained.length} failed assertions are not marked as known API bugs`;
+  // Only failures recorded as known bugs may remain: a known bug that fails in a new way needs its evidence too.
+  const unexplained = state.lastRun.failures.filter((f) => !isRepeat(f));
+  if (unexplained.length) return `${unexplained.length} failed assertions are not recorded as known API bugs`;
   return null;
 }
 
@@ -926,6 +930,9 @@ const agentNames = new Map<string, string>();
 let totalCost = 0;
 let lastReport = "";
 export const costSoFar = () => totalCost;
+// Which credential paid for this run, as the SDK reports it at the start: "ANTHROPIC_API_KEY" (a Claude Platform
+// API key, billed per token) or "none" (a claude.ai login: counted against that subscription, not billed per token).
+let apiKeySource: string | null = null;
 
 // "TC24 Upload image" or "KNOWN BUG - TC24 Upload image" -> "TC24"
 const caseIdOf = (name: string) => name.replace(KNOWN_BUG_PREFIX, "").match(/^(TC\d{2,3})\b/)?.[1] ?? null;
@@ -941,16 +948,24 @@ function executionsSummary() {
 // One debug bundle per request that failed at any point in this run: what was sent and received,
 // its scripts, the debugger's probes, its diagnoses (with likely causes and fixes) and the healer's changes.
 function debugIssues() {
-  const failingNow = new Set((state.lastRun?.failures ?? []).map((f) => f.request));
-  return [...state.firstFailure].map(([request, first]) => {
+  const failures = state.lastRun?.failures ?? [];
+  const failingNow = new Set(failures.map((f) => f.request));
+  // Every request that failed in this run, plus any the debugger diagnosed (a follow-up on a run recorded before
+  // request details were kept has no result for it, but its findings still belong to it). Diagnoses are only
+  // recorded for failures; probes aren't enough, since the debugger may probe a passing request for context.
+  const requests = new Set([...state.firstFailure.keys(), ...state.diagnoses.map((d) => d.request)]);
+  return [...requests].map((request) => {
     const still = failingNow.has(request);
-    const exchange = still ? state.details.get(request) ?? first : first;
+    const first = state.firstFailure.get(request);
+    const exchange = (still ? state.details.get(request) ?? first : first) ?? null;
     const item = findRequest(request);
     const base = request.replace(KNOWN_BUG_PREFIX, "");
     return {
-      request, case_id: caseIdOf(request), state: still ? "failing" : "passing_now",
-      exchange: { ...exchange, body: redact(exchange.body) },
-      failed_assertions: exchange.assertions.filter((a) => a.error).map((a) => ({ assertion: a.name, error: a.error })),
+      request, case_id: caseIdOf(request), state: still || !exchange ? "failing" : "passing_now",
+      exchange: exchange ? { ...exchange, body: redact(exchange.body) } : null,
+      failed_assertions: exchange
+        ? exchange.assertions.filter((a) => a.error).map((a) => ({ assertion: a.name, error: a.error }))
+        : failures.filter((f) => f.request === request).map((f) => ({ assertion: f.assertion, error: f.error })),
       test_script: item ? scriptOf(item, "test") : "",
       prerequest_script: item ? scriptOf(item, "prerequest") : "",
       probes: state.probes.filter((p) => p.for_request === request),
@@ -998,11 +1013,17 @@ export function runResults() {
         collection: state.collection,
       },
     }),
-    cost_usd: Number(totalCost.toFixed(4)),
+    cost_usd: Number(totalCost.toFixed(4)), // the SDK's estimate at API prices; see billing for who paid
+    billing: { api_key_source: apiKeySource },
     report: lastReport,
   };
 }
 export function printMessage(msg: SDKMessage, mainName = "agent") {
+  if (msg.type === "system" && msg.subtype === "init" && !apiKeySource) {
+    apiKeySource = msg.apiKeySource;
+    console.log(`[billing] credential: ${apiKeySource}`);
+    emit("billing", { api_key_source: apiKeySource });
+  }
   const who = (id: string | null | undefined) => (id ? agentNames.get(id) ?? "subagent" : mainName);
   if (msg.type === "assistant") {
     for (const block of msg.message.content) {

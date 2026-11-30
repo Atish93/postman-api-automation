@@ -14,6 +14,9 @@ const list = (xs: string[]) => xs.join(", ");
 const kindOf = (r: any) => (r?.kind === "ai" ? (r.ai_mode === "build" ? "AI build" : "AI") : "plain");
 
 const ENTRIES: Record<string, Entry> = {
+  "PUT /api/settings/claude": { after: (req) => b(req).api_key === null
+    ? { action: "settings.claude_key_removed", summary: "Removed the Claude API key (AI runs use the server's environment or Claude Code login)" }
+    : { action: "settings.claude_key_saved", summary: "Saved a new Claude API key for AI runs" } },
   "PUT /api/settings/postman": { after: (req) => b(req).api_key === null
     ? { action: "settings.postman_key_removed", summary: "Removed the Postman API key" }
     : { action: "settings.postman_key_saved", summary: "Saved a new Postman API key" } },

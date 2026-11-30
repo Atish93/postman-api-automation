@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api.ts";
 import { relativeTime, dateTime } from "./format.ts";
-import { Button, Card, ErrorNote, Field, Icon, Spinner, inputClass, useToast } from "./ui.tsx";
+import { Button, Card, ErrorNote, Field, Icon, Spinner, inputClass, useToast, InfoTip } from "./ui.tsx";
 
 const browser = (ua: string | null) => {
   if (!ua) return "Unknown browser";
@@ -101,13 +101,12 @@ export function BackupsCard() {
     onError: (e) => toast("error", e.message),
   });
   return (
-    <Card title="Backups" actions={<Button size="sm" icon="download" busy={make.isPending} onClick={() => make.mutate()}>Back up now</Button>}>
+    <Card title={<span className="flex items-center gap-2">Backups<InfoTip align="left" text="Backups don't include the encryption key, so a copied backup alone exposes no secrets; keep a copy of the key too, or a restored backup loses its saved secrets. To restore: stop the server, then run npm run restore -- <backup file> in the server folder." /></span>} actions={<Button size="sm" icon="download" busy={make.isPending} onClick={() => make.mutate()}>Back up now</Button>}>
       {q.isPending ? <div className="p-4 text-muted"><Spinner /></div> : q.error ? <div className="p-4"><ErrorNote error={q.error} /></div> : q.data && (
         <>
           <div className="space-y-2 p-4 text-sm text-ink-2">
-            <p>{q.data.automatic ? <>A backup of the database is made automatically every day; the newest {q.data.keep} are kept. Ones you make here are kept until you delete them.</> : "Automatic backups are off (QA_BACKUPS=off)."} They're in <code className="break-all font-mono text-ink">{q.data.dir}</code>.</p>
-            <p className="flex gap-2"><Icon name="lock" className="mt-0.5 shrink-0 text-muted" /><span>Backups don't include the encryption key{q.data.key_file && <> (<code className="break-all font-mono text-ink">{q.data.key_file}</code>)</>}, so a copied backup alone exposes no secrets. Keep a copy of the key somewhere safe too: a backup restored without it loses its saved secrets.</span></p>
-            <p className="text-xs text-muted">To restore: stop the server, then run <code className="font-mono">npm run restore -- &lt;backup file&gt;</code> in the server folder.</p>
+            <p>{q.data.automatic ? <>Daily, newest {q.data.keep} kept.</> : "Automatic backups are off (QA_BACKUPS=off)."} Ones you make are kept until you delete them.</p>
+            <p className="text-xs text-muted">In <code className="break-all font-mono">{q.data.dir}</code></p>
           </div>
           {q.data.backups.length === 0 ? <p className="border-t border-line px-4 py-3 text-sm text-muted">No backups yet.</p> : (
             <ul className="max-h-72 divide-y divide-line overflow-auto border-t border-line">

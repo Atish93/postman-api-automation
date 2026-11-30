@@ -62,10 +62,10 @@ export const STATUS: Record<RunStatus, { label: string; color: string; icon: str
   queued: { label: "Queued", color: "var(--status-neutral)", icon: "clock" },
   running: { label: "Running", color: "var(--accent)", icon: "spinner" },
   passed: { label: "Passed", color: "var(--status-good)", icon: "check" },
-  passed_with_known_bugs: { label: "Passed, known bugs", color: "var(--status-warning)", icon: "bug" },
+  passed_with_known_bugs: { label: "Known bugs only", color: "var(--status-warning)", icon: "bug" },
   failed: { label: "Failed", color: "var(--status-critical)", icon: "x" },
   server_issue: { label: "Server issue", color: "var(--status-serious)", icon: "plug" },
-  circuit_breaker: { label: "Breaker tripped", color: "var(--status-serious)", icon: "pause" },
+  circuit_breaker: { label: "Stopped early", color: "var(--status-serious)", icon: "pause" },
   error: { label: "Error", color: "var(--status-neutral)", icon: "alert" },
   cancelled: { label: "Cancelled", color: "var(--status-neutral)", icon: "ban" },
 };
@@ -100,10 +100,11 @@ export function MethodBadge({ method }: { method: string }) {
 // ---------- Layout pieces ----------
 export function Card({ children, className = "", title, actions }: { children: ReactNode; className?: string; title?: ReactNode; actions?: ReactNode }) {
   return (
-    <section className={`rounded-xl border border-line bg-card ${className}`}>
+    // min-w-0: in a grid or flex row a card may shrink below its content's width (long names truncate, charts resize).
+    <section className={`min-w-0 rounded-xl border border-line bg-card ${className}`}>
       {(title || actions) && (
         <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
-          <h2 className="text-sm font-semibold">{title}</h2>
+          <h2 className="text-[15px] font-semibold">{title}</h2>
           {actions && <div className="flex items-center gap-2">{actions}</div>}
         </header>
       )}
@@ -112,11 +113,12 @@ export function Card({ children, className = "", title, actions }: { children: R
   );
 }
 
-export function PageHeader({ title, subtitle, actions }: { title: ReactNode; subtitle?: ReactNode; actions?: ReactNode }) {
+// A page's title, an optional short line under it (details go in an InfoTip), and its actions: at most one primary.
+export function PageHeader({ title, subtitle, actions, help }: { title: ReactNode; subtitle?: ReactNode; actions?: ReactNode; help?: string }) {
   return (
-    <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
+    <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
       <div className="min-w-0">
-        <h1 className="truncate text-xl font-semibold">{title}</h1>
+        <h1 className="flex items-center gap-2 truncate text-2xl font-semibold tracking-tight">{title}{help && <InfoTip text={help} align="left" />}</h1>
         {subtitle && <p className="mt-1 text-sm text-ink-2">{subtitle}</p>}
       </div>
       {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
@@ -270,6 +272,67 @@ export function Segmented<T extends string>({ value, onChange, options, label }:
       ))}
     </div>
   );
+}
+
+// ---------- Short labels, details on demand ----------
+// An (i) that explains a label: on hover, and on keyboard focus.
+export function InfoTip({ text, className = "", align = "right" }: { text: string; className?: string; align?: "left" | "right" }) {
+  return (
+    <span className={`group relative inline-flex align-middle ${className}`}>
+      <button type="button" aria-label={text} className="inline-flex rounded-full text-muted hover:text-ink focus:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" /></svg>
+      </button>
+      {/* Hidden (not just invisible) until wanted, so it never widens the page; it opens to the left of the (i),
+          which sits at the right of its card (align "left" for one at the left, e.g. by a page title). */}
+      <span role="tooltip" className={`pointer-events-none absolute ${align === "right" ? "right-0" : "left-0"} top-full z-20 mt-2 hidden w-64 max-w-[80vw] rounded-lg border border-line bg-raised px-3 py-2 text-xs font-normal normal-case leading-relaxed tracking-normal text-ink-2 shadow-lg group-hover:block group-focus-within:block`}>{text}</span>
+    </span>
+  );
+}
+
+// A small trend line: one value per day, oldest first (null: no data that day).
+export function Sparkline({ values, color = "var(--accent)" }: { values: (number | null)[]; color?: string }) {
+  const known = values.map((v, i) => [i, v] as const).filter((p): p is readonly [number, number] => p[1] != null);
+  if (known.length < 2) return <div className="h-7" aria-hidden="true" />;
+  const max = Math.max(...known.map((p) => p[1])), min = Math.min(...known.map((p) => p[1]));
+  const x = (i: number) => (i / Math.max(values.length - 1, 1)) * 120;
+  const y = (v: number) => (max === min ? 14 : 25 - ((v - min) / (max - min)) * 22);
+  return (
+    <svg width="100%" height="28" viewBox="0 0 120 28" preserveAspectRatio="none" aria-hidden="true">
+      <polyline points={known.map(([i, v]) => `${x(i)},${y(v)}`).join(" ")} fill="none" stroke={color} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+    </svg>
+  );
+}
+
+// A headline number: a short label, the value, how it changed, a trend, and the details in an InfoTip.
+// split: a bar of parts (e.g. new vs known), in place of a trend line; note: one line under it.
+export function StatCard({ label, value, delta, help, trend, trendColor, split, note }: {
+  label: string; value: ReactNode; delta?: { text: string; tone: "good" | "bad" | "neutral" }; help?: string; trend?: (number | null)[]; trendColor?: string;
+  split?: { value: number; color: string }[]; note?: string;
+}) {
+  const total = split?.reduce((n, p) => n + p.value, 0) ?? 0;
+  const tone = delta?.tone === "good" ? "text-good-ink" : delta?.tone === "bad" ? "text-bad-ink" : "text-ink-2";
+  return (
+    <div className="flex flex-col gap-1.5 rounded-xl border border-line bg-card p-4">
+      <div className="flex items-center justify-between gap-2"><span className="text-sm text-ink-2">{label}</span>{help && <InfoTip text={help} />}</div>
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-3xl font-semibold tracking-tight tabular">{value}</span>
+        {delta && <span className={`text-xs font-semibold ${tone}`}>{delta.text}</span>}
+      </div>
+      {trend && <Sparkline values={trend} color={trendColor} />}
+      {split && (
+        <div className="mt-1 flex h-1.5 overflow-hidden rounded-full bg-line" role="img" aria-label={note}>
+          {total > 0 && split.map((p, i) => <span key={i} style={{ width: `${(p.value / total) * 100}%`, background: p.color }} />)}
+        </div>
+      )}
+      {note && <span className="text-xs text-ink-2">{note}</span>}
+    </div>
+  );
+}
+
+// Status colours, the same everywhere: red new failures, amber known bugs, orange server errors, green passed.
+export const TONE = { good: "var(--status-good)", known: "var(--status-warning)", bad: "var(--status-critical)", server: "var(--status-serious)", neutral: "var(--status-neutral)", accent: "var(--accent)" } as const;
+export function StatusDot({ color, label }: { color: string; label?: string }) {
+  return <span title={label} aria-label={label} role={label ? "img" : undefined} className="inline-block size-2.5 shrink-0 rounded-full" style={{ background: color }} />;
 }
 
 // ---------- Notifications ----------

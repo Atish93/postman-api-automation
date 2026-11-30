@@ -39,7 +39,7 @@ export function ComparePage() {
   return (
     <>
       <div className="mb-2 text-sm"><Link to="/environments" className="text-ink-2 hover:text-ink">Environments</Link></div>
-      <PageHeader title="Compare environments" subtitle="Every variable side by side. Secrets are compared on the server and never shown."
+      <PageHeader title="Compare environments" help="Every variable side by side. Secrets are compared on the server and never shown."
         actions={all.length >= 2 && <Button variant="primary" icon="copy" onClick={() => setCopy({ from: ids[0], to: ids[1] })}>Copy values</Button>} />
       <ErrorNote error={envs.error} />
       {all.length < 2 ? (
