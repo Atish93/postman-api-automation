@@ -256,7 +256,8 @@ test("dashboard: a period and the one before, an environment filter, the health 
   assert.equal(e.current.runs, 0);
   assert.equal(e.health.status, "none");
   assert.equal(e.latest_runs.length, 0);
-  assert.ok(e.environments.some((x: any) => x.label === "Empty"));
+  assert.equal(e.environments.find((x: any) => x.label === "Empty").runs, 0, "the filter can say it has no runs");
+  assert.ok(!e.todos.some((t: any) => t.kind === "gaps"), "contract gaps are for environments the contract was tested in");
 });
 
 test("dashboard: open issues count each failing test case once, and fixed ones", async () => {

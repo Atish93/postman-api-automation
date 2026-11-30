@@ -181,7 +181,7 @@ export type Dashboard = {
   }[];
   // The selected period (days) and the one before it, and the filters used.
   current: DashboardWindow; previous: DashboardWindow; environment_id: number | null;
-  environments: { id: number; label: string }[];
+  environments: { id: number; label: string; runs: number }[]; // runs: finished runs in it, ever
   // The one answer, and what needs a person (each with one action).
   health: { status: "good" | "attention" | "none"; message: string };
   // Distinct failing test cases in the latest run of each collection + environment; change: since each one's run before.

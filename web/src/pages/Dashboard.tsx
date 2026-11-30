@@ -34,7 +34,7 @@ export function DashboardPage() {
           <select value={envId ?? ""} onChange={(e) => setEnvId(e.target.value ? Number(e.target.value) : null)}
             className="min-h-9 max-w-[14rem] appearance-none truncate rounded-lg border border-line bg-card py-1.5 pl-3 pr-8 text-sm text-ink focus:border-accent focus:outline-none">
             <option value="">All environments</option>
-            {q.data.environments.map((e) => <option key={e.id} value={e.id}>{e.label}</option>)}
+            {q.data.environments.map((e) => <option key={e.id} value={e.id}>{e.label}{e.runs ? "" : " (no runs yet)"}</option>)}
           </select>
           <Icon name="chevron" size={12} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 rotate-90 text-muted" />
         </label>
@@ -47,6 +47,26 @@ export function DashboardPage() {
   if (q.error) return <>{header}<ErrorNote error={q.error} /></>;
   const d = q.data;
   if (!d.latest_runs.length && !envId) return <>{header}<GettingStarted /></>;
+  // An environment nothing has run in: say so, and offer the ones that have runs, rather than a page of zeros.
+  if (!d.latest_runs.length && envId) {
+    const picked = d.environments.find((e) => e.id === envId);
+    const withRuns = d.environments.filter((e) => e.runs > 0);
+    return (
+      <>{header}
+        <Card>
+          <EmptyState icon="globe" title={`No tests have run in ${picked?.label ?? "this environment"} yet`}
+            action={<div className="flex flex-wrap justify-center gap-2">
+              <button onClick={() => setEnvId(null)} className="inline-flex min-h-9 items-center rounded-lg bg-accent px-4 text-sm font-semibold text-accent-ink hover:opacity-90">Show all environments</button>
+              {withRuns.map((e) => (
+                <button key={e.id} onClick={() => setEnvId(e.id)} className="inline-flex min-h-9 items-center rounded-lg border border-line px-3 text-sm hover:border-ink-2">{e.label}</button>
+              ))}
+            </div>}>
+            Pick it when you start a run and its results show here.{withRuns.length ? " Environments with runs:" : ""}
+          </EmptyState>
+        </Card>
+      </>
+    );
+  }
 
   return (
     <>

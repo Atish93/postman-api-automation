@@ -229,7 +229,10 @@ export function dashboardRoutes(app: FastifyInstance, db: DB) {
       todos.push({ kind: "maybe_fixed", title: `${maybeFixed.length} known bug${maybeFixed.length === 1 ? "" : "s"} may be fixed`, detail: `${maybeFixed[0].r.collection_name} · passed in the latest run`,
         action: "Check", link: `/runs/${maybeFixed[0].r.id}`, at: maybeFixed[0].r.finished_at });
     // Contract gaps nobody has looked at.
-    for (const c of db.prepare("SELECT id, name FROM contracts ORDER BY updated_at DESC").all() as any[]) {
+    // With an environment picked: only contracts tested in it.
+    const contracts = db.prepare(`SELECT id, name FROM contracts ${q.environment_id ? "WHERE id IN (SELECT contract_id FROM runs WHERE environment_id = ?)" : ""}
+      ORDER BY updated_at DESC`).all(...envArgs) as any[];
+    for (const c of contracts) {
       const g = contractGaps(db, c.id);
       const open = g.gaps.filter((x) => !x.intended).length;
       if (open && g.run) todos.push({ kind: "gaps", title: `${open} contract gap${open === 1 ? "" : "s"} not tested`, detail: c.name, action: "Review", link: `/contracts/${c.id}?gaps=${g.run.id}`, at: g.run.created_at });
@@ -251,7 +254,9 @@ export function dashboardRoutes(app: FastifyInstance, db: DB) {
 
     return {
       days, environment_id: q.environment_id ?? null,
-      environments: db.prepare("SELECT id, label FROM environments ORDER BY label").all(),
+      // Each with its count of finished runs, so the filter can say which have none.
+      environments: db.prepare(`SELECT e.id, e.label, (SELECT COUNT(*) FROM runs r WHERE r.environment_id = e.id AND r.finished_at IS NOT NULL
+        AND r.status != 'cancelled') AS runs FROM environments e ORDER BY label`).all(),
       current, previous, this_week: window(6, 0), last_week: window(13, 7),
       health, todos: todos.slice(0, 6), issues,
       daily, known_bugs: knownBugs, latest_runs: latestRuns,
